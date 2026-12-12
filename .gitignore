@@ -21,3 +21,6 @@ Thumbs.db
 *.local.*
 secrets.h
 include/secrets.h
+
+# Local hardware screenshot dumps
+screenshot_*.png

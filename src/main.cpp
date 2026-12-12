@@ -167,6 +167,47 @@ static uint32_t secondsUntilNextWake(time_t nowUtc, const DashboardState& dash) 
     return static_cast<uint32_t>(sleepSec);
 }
 
+static void maybeDumpScreenshotToSerial(EpdGray4& epd) {
+    if (Serial.available() <= 0) return;
+
+    bool requested = false;
+    while (Serial.available() > 0) {
+        if (Serial.read() == 'S') {
+            requested = true;
+        }
+    }
+    if (!requested) return;
+
+    const uint8_t* buf = epd.canvas().buffer();
+    if (!buf) return;
+
+    constexpr size_t kBufLen = (static_cast<size_t>(EPD_WIDTH) * EPD_HEIGHT) / 4;
+    Serial.printf("<<<SCREENSHOT_BEGIN %u %u>>>\n", EPD_WIDTH, EPD_HEIGHT);
+
+    size_t pos = 0;
+    uint8_t pairsInLine = 0;
+    while (pos < kBufLen) {
+        const uint8_t val = buf[pos];
+        size_t run = 1;
+        while ((pos + run) < kBufLen && buf[pos + run] == val && run < 255) {
+            ++run;
+        }
+        Serial.printf("%02X%02X", static_cast<unsigned>(run), static_cast<unsigned>(val));
+        pos += run;
+        ++pairsInLine;
+        if (pairsInLine >= 32) {
+            Serial.println();
+            pairsInLine = 0;
+            esp_task_wdt_reset();
+        }
+    }
+    if (pairsInLine > 0) {
+        Serial.println();
+    }
+    Serial.println("<<<SCREENSHOT_END>>>");
+    Serial.flush();
+}
+
 static void enterDeepSleep(uint32_t sleepSeconds) {
     // Ensure battery divider and status LED are strictly OFF before sleep
     pinMode(PIN_BAT_EN, OUTPUT);
@@ -340,6 +381,7 @@ void setup() {
         renderDashboard(epd, dash);
         epd.display(doCleanBw);
         epd.sleep();
+        maybeDumpScreenshotToSerial(epd);
         otaConfirmRunningFirmware();
     }
 

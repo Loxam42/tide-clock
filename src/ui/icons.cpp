@@ -197,7 +197,8 @@ void drawWifiIcon(Gray4Canvas& c, int16_t cx, int16_t bottomY, bool connected,
         }
     }
     if (!connected) {
-        c.drawLine(cx - 7, bottomY - 10, cx + 7, bottomY, fgColor);
+        c.drawLine(cx - 8, bottomY - 11, cx + 8, bottomY + 1, fgColor);
+        c.drawLine(cx - 7, bottomY - 11, cx + 9, bottomY + 1, fgColor);
     }
 }
 

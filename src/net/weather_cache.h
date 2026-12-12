@@ -45,9 +45,9 @@ struct WeatherCache {
     float        waveHeightM;
     bool         marineValid;
 
-    // ARS Pays de la Loire sanitary status (updated daily via GitHub Action)
-    uint8_t      arsLevel;       // 0=OK/Silent, 1=Déconseillé, 2=Fermé
-    char         arsDetail[40];
+    // ARS Pays de la Loire & Préfecture 44 restrictions (updated daily via GitHub Action)
+    uint8_t      arsLevel;       // 0=OK/Silent, 1=Déconseillé, 2=Interdit/Fermé
+    char         arsDetail[96];
     time_t       arsFetchedAtUtc;
 
     // Multi-day forecast ([0]=Today, [1..3]=Next 3 days)

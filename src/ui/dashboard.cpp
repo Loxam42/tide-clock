@@ -45,6 +45,81 @@ void drawDashedHLine(Gray4Canvas& c, int16_t x0, int16_t x1, int16_t y,
     }
 }
 
+void drawCenteredWrappedSmall(Gray4Canvas& c, int16_t cx, int16_t y1, int16_t lineStep,
+                              int16_t maxWidthPx, uint8_t color, const char* text) {
+    if (!text || text[0] == '\0') return;
+    if (measureTextFR(nullptr, text) <= maxWidthPx) {
+        drawCenteredTextFR(c, cx, y1 + lineStep / 2, nullptr, color, text);
+        return;
+    }
+
+    char line1[128] = {};
+    char line2[128] = {};
+    size_t splitPos = 0;
+    size_t i = 0;
+    const size_t len = strlen(text);
+    while (i < len && i + 1 < sizeof(line1)) {
+        line1[i] = text[i];
+        line1[i + 1] = '\0';
+        // Only test width at complete UTF-8 codepoint boundaries
+        const bool nextIsCont = (i + 1 < len) && ((static_cast<uint8_t>(text[i + 1]) & 0xC0) == 0x80);
+        if (!nextIsCont) {
+            if (measureTextFR(nullptr, line1) > maxWidthPx) {
+                break;
+            }
+            if (text[i + 1] == ' ' || text[i + 1] == '\0') {
+                splitPos = i + 1;
+            } else if (text[i] == ' ') {
+                splitPos = i;
+            }
+        }
+        ++i;
+    }
+
+    if (splitPos == 0) {
+        // Hard split at previous codepoint boundary if a single token exceeds maxWidthPx
+        while (i > 0 && ((static_cast<uint8_t>(text[i]) & 0xC0) == 0x80)) {
+            --i;
+        }
+        splitPos = i;
+    }
+
+    const size_t l1Len = min<size_t>(splitPos, sizeof(line1) - 1);
+    memcpy(line1, text, l1Len);
+    line1[l1Len] = '\0';
+    while (l1Len > 0 && line1[strlen(line1) - 1] == ' ') {
+        line1[strlen(line1) - 1] = '\0';
+    }
+
+    const char* rest = text + splitPos;
+    while (*rest == ' ') ++rest;
+    strncpy(line2, rest, sizeof(line2) - 1);
+    line2[sizeof(line2) - 1] = '\0';
+
+    // Trim trailing characters with "..." only if line2 still exceeds maxWidthPx
+    if (measureTextFR(nullptr, line2) > maxWidthPx) {
+        size_t l2Len = strlen(line2);
+        while (l2Len > 4) {
+            --l2Len;
+            while (l2Len > 4 && ((static_cast<uint8_t>(line2[l2Len]) & 0xC0) == 0x80)) {
+                --l2Len;
+            }
+            char tmp[128];
+            memcpy(tmp, line2, l2Len);
+            strcpy(tmp + l2Len, "...");
+            if (measureTextFR(nullptr, tmp) <= maxWidthPx) {
+                strcpy(line2, tmp);
+                break;
+            }
+        }
+    }
+
+    drawCenteredTextFR(c, cx, y1, nullptr, color, line1);
+    if (line2[0] != '\0') {
+        drawCenteredTextFR(c, cx, y1 + lineStep, nullptr, color, line2);
+    }
+}
+
 bool isWeatherFresh(const DashboardState& st) {
     return st.weather.valid &&
            st.weather.fetchedAtUtc > 0 &&
@@ -85,6 +160,12 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
         snprintf(houseBuf, sizeof(houseBuf), "Maison --°C");
     }
     drawTextFR(c, 444, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
+
+    // Wi-Fi icon shown ONLY when disconnected
+    if (!st.lastWifiOk) {
+        const int16_t wifiX = st.sensors.batteryLow ? 560 : 594;
+        ui::drawWifiIcon(c, wifiX, 27, false, G_WHITE, G_LIGHT_GRAY);
+    }
 
     // Battery icon shown ONLY when it is time to recharge (< 3.55V)
     if (st.sensors.batteryLow) {
@@ -211,10 +292,6 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
              ts.isRising ? "Montante" : "Descendante", ts.currentHeightM);
     drawTextFR(c, GX + 20, GY + 13, &FreeSansBold9pt7b, G_BLACK, hdrStat);
 
-    char amPmStr[20];
-    snprintf(amPmStr, sizeof(amPmStr), "AM %u · PM %u", today.amCoeff, today.pmCoeff);
-    drawRightTextFR(c, GX + GW - 94, GY + 13, nullptr, G_DARK_GRAY, amPmStr);
-
     c.fillRoundRect(GX + GW - 88, GY - 1, 88, 19, 4, G_BLACK);
     char coeffBadge[16];
     snprintf(coeffBadge, sizeof(coeffBadge), "COEFF %u", ts.currentCoeff);
@@ -330,30 +407,49 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             drawCenteredTextFR(c, cx, Y + 124, &FreeSans9pt7b, G_DARK_GRAY, minStr);
         }
     } else {
-        // Graceful offline alternative: 4-day Coefficient Trend bar chart
+        // Graceful offline alternative: 4-day Coefficient numbers WITHOUT bar chart
         drawTextFR(c, X + 12, Y + 19, &FreeSansBold9pt7b, G_BLACK,
                    "COEFFICIENTS À VENIR (HORS-LIGNE)");
 
         const int16_t colW = (W - 24) / 4;
         for (int i = 0; i < 4; ++i) {
             const CompactTideDayMeta& d = st.tides.days[i];
-            const int16_t cx = X + 12 + i * colW + colW / 2;
+            const int16_t colX = X + 12 + i * colW;
+            const int16_t cx   = colX + colW / 2;
             const uint8_t cMax = max(d.amCoeff, d.pmCoeff);
+
+            if (i > 0) {
+                c.drawFastVLine(colX, Y + 32, H - 40, G_LIGHT_GRAY);
+            }
 
             char dLbl[16];
             if (i == 0) snprintf(dLbl, sizeof(dLbl), "Auj.");
             else if (i == 1) snprintf(dLbl, sizeof(dLbl), "Dem.");
             else snprintf(dLbl, sizeof(dLbl), "%s %d", kWeekdaysShort[d.weekday % 7], d.day);
-            drawCenteredTextFR(c, cx, Y + 44, &FreeSansBold9pt7b, G_BLACK, dLbl);
+            drawCenteredTextFR(c, cx, Y + 46, &FreeSansBold9pt7b, G_DARK_GRAY, dLbl);
 
-            const int16_t barH = constrain(static_cast<int16_t>(((cMax - 20) * 46) / 100 + 12),
-                                           12, 58);
-            const uint8_t barCol = (cMax >= 90) ? G_BLACK : G_DARK_GRAY;
-            c.fillRoundRect(cx - 16, Y + 114 - barH, 32, barH, 4, barCol);
+            const bool highCoeff = (cMax >= COQUES_MIN_GOOD_COEFF);
+            c.fillRoundRect(cx - 30, Y + 58, 60, 38, 6, highCoeff ? G_BLACK : G_LIGHT_GRAY);
+            char cStr[8];
+            snprintf(cStr, sizeof(cStr), "%u", cMax);
+            drawCenteredTextFR(c, cx, Y + 86, &FreeSansBold18pt7b,
+                               highCoeff ? G_WHITE : G_BLACK, cStr);
 
-            char cStr[10];
-            snprintf(cStr, sizeof(cStr), "C.%u", cMax);
-            drawCenteredTextFR(c, cx, Y + 132, &FreeSansBold9pt7b, G_BLACK, cStr);
+            // Show main low tide hour beneath coefficient for offline planning
+            float bestBmH = -1.0f;
+            float minBmM  = 99.0f;
+            for (int e = 0; e < d.numEvents; ++e) {
+                if (!d.events[e].isHigh && d.events[e].heightM < minBmM) {
+                    minBmM  = d.events[e].heightM;
+                    bestBmH = d.events[e].localHour;
+                }
+            }
+            if (bestBmH >= 0.0f) {
+                char bmStr[8], bmLbl[16];
+                formatFrenchHour(bestBmH, bmStr, sizeof(bmStr));
+                snprintf(bmLbl, sizeof(bmLbl), "BM %s", bmStr);
+                drawCenteredTextFR(c, cx, Y + 122, &FreeSans9pt7b, G_DARK_GRAY, bmLbl);
+            }
         }
     }
 }
@@ -381,30 +477,45 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
     int16_t curY = Y + 40;
     if (hasAlert) {
         const uint8_t boxCol = arsClosed ? G_BLACK : G_DARK_GRAY;
-        c.fillRoundRect(X + 10, curY, W - 20, 48, 6, boxCol);
+        c.fillRoundRect(X + 10, curY, W - 20, 56, 6, boxCol);
 
         const char* title = "PRUDENCE PÊCHE";
-        const char* sub   = "Conditions difficiles";
+        char detail[128] = {};
         if (arsClosed) {
-            title = "ARRÊTÉ ARS : FERMÉ !";
-            sub   = "Rabats-toi sur les crêpes !";
+            title = "PÊCHE INTERDITE";
+            snprintf(detail, sizeof(detail), "%s",
+                     (st.weather.arsDetail[0] != '\0')
+                         ? st.weather.arsDetail
+                         : "Arrêté préfectoral / sanitaire en cours");
+        } else if (rainAlert && arsWarn) {
+            title = "PÊCHE DÉCONSEILLÉE";
+            snprintf(detail, sizeof(detail), "Pluie <48h (%.0fmm) · %s",
+                     st.weather.rainPast48hMm,
+                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail : "ARS déconseillé");
         } else if (rainAlert) {
-            title = "PLUIE < 48H : PATIENCE";
-            sub   = "Attendre 48h (merci E. coli)";
+            title = "PÊCHE DÉCONSEILLÉE";
+            snprintf(detail, sizeof(detail),
+                     "Fortes pluies <48h (%.0f mm) · risque bactério",
+                     st.weather.rainPast48hMm);
         } else if (arsWarn) {
-            title = "ARS : DÉCONSEILLÉ";
-            sub   = (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail : "Vérifier zone";
+            title = "PÊCHE DÉCONSEILLÉE";
+            snprintf(detail, sizeof(detail), "%s",
+                     (st.weather.arsDetail[0] != '\0')
+                         ? st.weather.arsDetail
+                         : "Qualité sanitaire moyenne (ARS)");
         } else if (windAlert) {
-            title = "RAFALES FORTES";
-            sub   = "Gare aux embruns sur la plage";
+            title = "PRUDENCE : VENT FORT";
+            snprintf(detail, sizeof(detail), "Rafales à %.0f km/h sur la plage",
+                     st.weather.windGustKmh);
         } else if (waveAlert) {
-            title = "FORTE HOULE";
-            sub   = "Prudence au bord de l'eau";
+            title = "PRUDENCE : FORTE HOULE";
+            snprintf(detail, sizeof(detail), "Houle de %.1f m au bord de l'eau",
+                     st.weather.waveHeightM);
         }
 
-        drawCenteredTextFR(c, X + W / 2, curY + 20, &FreeSansBold9pt7b, G_WHITE, title);
-        drawCenteredTextFR(c, X + W / 2, curY + 38, nullptr, G_LIGHT_GRAY, sub);
-        curY += 56;
+        drawCenteredTextFR(c, X + W / 2, curY + 18, &FreeSansBold9pt7b, G_WHITE, title);
+        drawCenteredWrappedSmall(c, X + W / 2, curY + 33, 10, W - 32, G_WHITE, detail);
+        curY += 62;
     }
 
     const CoquesPlan& plan = st.tides.coques;
@@ -416,8 +527,8 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
     } else {
         const int maxVisible = hasAlert ? 4 : 5;
         const int showCount  = min<int>(plan.count, maxVisible);
-        const int availH     = (Y + H - 28) - curY;
-        const int rowH       = constrain(availH / max(1, showCount), 50, 68);
+        const int availH     = (Y + H - 12) - curY;
+        const int rowH       = constrain(availH / max(1, showCount), 50, 72);
 
         for (int i = 0; i < showCount; ++i) {
             const CoquesSlot& sl = plan.slots[i];
@@ -464,10 +575,6 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
             }
         }
     }
-
-    // Subtle rule footnote
-    drawCenteredTextFR(c, X + W / 2, Y + H - 10, nullptr, G_DARK_GRAY,
-                       "Départ = BM - 30 min · Hors 12h–14h");
 }
 
 void renderViewDashboardMain(EpdGray4& epd, const DashboardState& st) {

@@ -13,28 +13,45 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Fetch ARS Pays de la Loire status & generate coques_alert.json
+      - name: Fetch ARS Pays de la Loire & Préfecture 44 status -> coques_alert.json
         run: |
           python3 - <<'EOF'
           import datetime
+          import html
           import json
           import re
+          import unicodedata
           import urllib.request
 
-          BASE = "https://ars-pdl.fr/statistiques/Coquillages/Internet/data"
+          BASE_ARS = "https://ars-pdl.fr/statistiques/Coquillages/Internet/data"
+          PREF44_URL = (
+              "https://www.loire-atlantique.gouv.fr/Actions-de-l-Etat/"
+              "Mer-navigation-et-littoral/"
+              "Production-et-peche-des-coquillages-en-Loire-Atlantique/"
+              "Interdictions-de-peche-des-coquillages-en-Loire-Atlantique"
+          )
           POINT_LON, POINT_LAT = -2.405, 47.274 # Plage Benoit / Baie du Pouliguen
+
+          def norm(text):
+              s = unicodedata.normalize("NFKD", text or "")
+              s = "".join(ch for ch in s if not unicodedata.combining(ch))
+              return re.sub(r"\s+", " ", s).strip().lower()
+
+          def short_fr_date(dt_str):
+              m = re.match(r"^(\d{2})/(\d{2})/\d{2,4}$", (dt_str or "").strip())
+              return f"{m.group(1)}/{m.group(2)}" if m else (dt_str or "").strip()
 
           def fetch_geojson_js(filename):
               req = urllib.request.Request(
-                  f"{BASE}/{filename}",
-                  headers={"User-Agent": "LaBaule-TideClock-ARS-Check/1.0"}
+                  f"{BASE_ARS}/{filename}",
+                  headers={"User-Agent": "LaBaule-TideClock-ARS-Check/1.1"}
               )
               with urllib.request.urlopen(req, timeout=20) as resp:
                   text = resp.read().decode("utf-8", errors="replace")
-              # Strip "var json_... = " prefix and trailing ";"
               idx = text.find("{")
               end = text.rfind("}")
-              return json.loads(text[idx:end + 1])
+              body = re.sub(r",\s*([\]}])", r"\1", text[idx:end + 1])
+              return json.loads(body)
 
           def point_in_ring(x, y, ring):
               inside = False
@@ -59,66 +76,178 @@ jobs:
                   return any(poly and point_in_ring(x, y, poly[0]) for poly in coords)
               return False
 
-          level = "ok"
-          label = ""
+          def matches_la_baule(txt):
+              n = norm(txt)
+              keys = (
+                  "la baule", "plage benoit", "pouliguen", "44.08",
+                  "zone 5", "govelle", "chemoulin", "baie du pouliguen"
+              )
+              return any(k in n for k in keys)
+
+          def matches_coques(txt):
+              n = norm(txt)
+              keys = ("coque", "tous coquillages", "toutes especes", "groupe 2", "fouisseur")
+              return any(k in n for k in keys)
+
+          closed_reasons = []
+          warn_reasons = []
           site = ""
           sample_date = ""
 
-          # 1. Check closed zones polygons (all shellfish + species-specific)
+          def add_reason(target, msg):
+              if msg and msg not in target:
+                  target.append(msg)
+
+          # 1. ARS closed zones polygons (all shellfish + species-specific)
           for zfile in ("Zonesfermes_2.js", "Zonesfermesespce_1.js"):
               try:
                   gj = fetch_geojson_js(zfile)
                   for feat in gj.get("features", []):
                       props = feat.get("properties", {})
-                      ferm = (props.get("Fermeture") or "").lower()
+                      ferm = norm(props.get("Fermeture"))
                       if "tous coquillages" in ferm or "coques" in ferm:
                           if point_in_geom(POINT_LON, POINT_LAT, feat.get("geometry")):
-                              level = "closed"
-                              zone = props.get("NOM_ZONE") or "Baie de La Baule"
-                              label = f"Fermeture : {zone}"[:39]
-                              break
+                              zone = (props.get("NOM_ZONE") or "Baie de La Baule").strip()
+                              add_reason(closed_reasons, f"Zone fermée : {zone} (ARS)")
               except Exception as exc:
                   print(f"Warn reading {zfile}: {exc}")
-              if level == "closed":
-                  break
 
-          # 2. Check IFREMER / ARS site classifications for Coques in La Baule / Le Pouliguen
-          if level != "closed":
-              try:
-                  gj = fetch_geojson_js("Coquillages_3.js")
-                  worst_rank = 0
-                  for feat in gj.get("features", []):
-                      props = feat.get("properties", {})
-                      commune = (props.get("Commune") or "").upper()
-                      espece = (props.get("Espece") or "").lower()
-                      if ("BAULE" in commune or "POULIGUEN" in commune) and "coque" in espece:
-                          classement = (props.get("Classement") or "").strip()
-                          cl_low = classement.lower()
-                          rank = 0
-                          if "interdit" in cl_low or "ferm" in cl_low or "mauvais" in cl_low:
-                              rank = 2
-                          elif "déconseill" in cl_low or "deconseill" in cl_low:
-                              rank = 1
+          # 2. ARS / IFREMER site classifications for Coques in La Baule / Le Pouliguen
+          try:
+              gj = fetch_geojson_js("Coquillages_3.js")
+              for feat in gj.get("features", []):
+                  props = feat.get("properties", {})
+                  commune = (props.get("Commune") or "").upper()
+                  espece = norm(props.get("Espece"))
+                  if ("BAULE" in commune or "POULIGUEN" in commune) and "coque" in espece:
+                      classement = (props.get("Classement") or "").strip()
+                      cl_norm = norm(classement)
+                      qual_raw = (props.get("Qualité") or "").strip()
+                      qual_norm = norm(qual_raw)
+                      cur_site = (props.get("Nom du site") or "").strip()
+                      cur_dt = (props.get("Dt plv") or "").strip()
+                      short_site = re.sub(r"^IFREMER\s*-\s*", "", cur_site).strip() or "La Baule"
+                      dt_tag = short_fr_date(cur_dt)
+                      dt_part = f" (ARS {dt_tag})" if dt_tag else " (ARS)"
 
-                          if rank > worst_rank:
-                              worst_rank = rank
-                              site = props.get("Nom du site") or ""
-                              sample_date = props.get("Dt plv") or ""
-                              short_site = re.sub(r"^IFREMER\s*-\s*", "", site).strip()
-                              label = f"{short_site} : {classement}"[:39]
+                      if "interdit" in cl_norm or "ferm" in cl_norm or "mauvais" in cl_norm:
+                          site = site or cur_site
+                          sample_date = sample_date or cur_dt
+                          if "mauvais" in qual_norm or "mauvais" in cl_norm:
+                              reason = f"{short_site} : qualité bactério mauvaise{dt_part}"
+                          else:
+                              reason = f"{short_site} : interdiction sanitaire{dt_part}"
+                          add_reason(closed_reasons, reason)
+                      elif "deconseill" in cl_norm:
+                          site = site or cur_site
+                          sample_date = sample_date or cur_dt
+                          if qual_norm == "moyen":
+                              reason = f"{short_site} : qualité sanitaire moyenne{dt_part}"
+                          elif qual_norm:
+                              reason = f"{short_site} : qualité {qual_raw.lower()}{dt_part}"
+                          else:
+                              reason = f"{short_site} : classement sanitaire déconseillé{dt_part}"
+                          add_reason(warn_reasons, reason)
+          except Exception as exc:
+              print(f"Warn reading Coquillages_3.js: {exc}")
 
-                  if worst_rank == 2:
-                      level = "closed"
-                  elif worst_rank == 1:
-                      level = "warn"
-              except Exception as exc:
-                  print(f"Warn reading Coquillages_3.js: {exc}")
+          # 3. Préfecture de la Loire-Atlantique (DIRM resource closures, REPHYTOX, REMI, Norovirus)
+          try:
+              req = urllib.request.Request(
+                  PREF44_URL,
+                  headers={"User-Agent": "Mozilla/5.0 (compatible; LaBaule-TideClock/1.1)"}
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  raw_html = resp.read().decode("utf-8", errors="replace")
+
+              m_main = re.search(r"<main[^>]*>(.*?)</main>", raw_html, re.S)
+              main_html = m_main.group(1) if m_main else raw_html
+              main_html = re.sub(r"<script.*?</script>|<style.*?</style>", "", main_html, flags=re.S)
+
+              def strip_tags(s):
+                  return html.unescape(re.sub(r"<[^>]+>", " ", s))
+
+              plain_lines = [
+                  re.sub(r"\s+", " ", line).strip()
+                  for line in html.unescape(re.sub(r"<[^>]+>", "\n", main_html)).splitlines()
+                  if line.strip()
+              ]
+              joined = "\n".join(plain_lines)
+
+              def extract_section(start_pat, end_pats):
+                  m_start = re.search(start_pat, joined, re.I)
+                  if not m_start:
+                      return ""
+                  sub = joined[m_start.end():]
+                  end_pos = len(sub)
+                  for ep in end_pats:
+                      m_end = re.search(ep, sub, re.I)
+                      if m_end and m_end.start() < end_pos:
+                          end_pos = m_end.start()
+                  return sub[:end_pos]
+
+              sec_res = extract_section(r"PRÉSERVATION DE LA RESSOURCE\s*:?", [r"CARTE DE SITUATION", r"REPHYTOX\s*:?"])
+              sec_tox = extract_section(r"REPHYTOX\s*:?", [r"REMI\s*:?", r"NOROVIRUS\s*:?"])
+              sec_rem = extract_section(r"REMI\s*:?", [r"NOROVIRUS\s*:?", r"Le statut sanitaire"])
+              sec_nor = extract_section(r"NOROVIRUS\s*:?", [r"Le statut sanitaire", r"Partager la page"])
+
+              # 3a. Préservation de la ressource (DIRM NAMO closures/quotas/moratoriums)
+              for sent in re.split(r"[\n\.]+", sec_res):
+                  sn = norm(sent)
+                  if not sn or ("professionnelle" in sn and "loisir" not in sn):
+                      continue
+                  if matches_la_baule(sn) and matches_coques(sn):
+                      has_close = any(w in sn for w in ("ferm", "interdi", "suspend", "clos"))
+                      has_open = any(w in sn for w in ("ouvert", "reouvert", "levee"))
+                      if has_close and not has_open:
+                          add_reason(closed_reasons, "Fermeture ressource La Baule (arrêté DIRM)")
+
+              # 3b. REPHYTOX rows in HTML table (so column matching stays within a single <tr>)
+              m_tox_html = re.search(r"REPHYTOX\s*:?(.*?)(?:REMI\s*:|NOROVIRUS\s*:|$)", main_html, re.S | re.I)
+              if m_tox_html:
+                  for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", m_tox_html.group(1), re.S | re.I):
+                      row_txt = strip_tags(tr)
+                      if matches_la_baule(row_txt) and matches_coques(row_txt):
+                          add_reason(closed_reasons, "Toxines marines REPHYTOX (Préfecture 44)")
+              elif sec_tox and "pas de fermeture" not in norm(sec_tox):
+                  for line in sec_tox.splitlines():
+                      if matches_la_baule(line) and matches_coques(line):
+                          add_reason(closed_reasons, "Toxines marines REPHYTOX (Préfecture 44)")
+
+              # 3c. REMI microbiological closure
+              if sec_rem and "pas de fermeture" not in norm(sec_rem):
+                  if matches_la_baule(sec_rem) and matches_coques(sec_rem):
+                      add_reason(closed_reasons, "Pollution bactério REMI (Préfecture 44)")
+
+              # 3d. NOROVIRUS closure
+              if sec_nor and "pas de fermeture" not in norm(sec_nor):
+                  if matches_la_baule(sec_nor) and matches_coques(sec_nor):
+                      add_reason(closed_reasons, "Contamination Norovirus (Préfecture 44)")
+          except Exception as exc:
+              print(f"Warn reading Préfecture 44 page: {exc}")
+
+          if closed_reasons:
+              level = "closed"
+              all_reasons = closed_reasons + warn_reasons
+          elif warn_reasons:
+              level = "warn"
+              all_reasons = warn_reasons
+          else:
+              level = "ok"
+              all_reasons = []
+
+          label = " · ".join(all_reasons)[:94]
 
           payload = {
               "level": level,
               "label": label,
+              "reasons": all_reasons,
               "site": site,
               "date": sample_date,
+              "sources_checked": [
+                  "ARS Pays de la Loire",
+                  "Préfecture 44 (DIRM/REPHYTOX/REMI/Norovirus)"
+              ],
               "updated_utc": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
           with open("coques_alert.json", "w", encoding="utf-8") as f:
