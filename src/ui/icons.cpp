@@ -201,4 +201,44 @@ void drawWifiIcon(Gray4Canvas& c, int16_t cx, int16_t bottomY, bool connected,
     }
 }
 
+void drawWindIcon(Gray4Canvas& c, int16_t x, int16_t y, int16_t size, uint8_t color) {
+    // 3 horizontal streamlines with small curled gusts
+    const int16_t w1 = size * 75 / 100;
+    const int16_t w2 = size;
+    const int16_t w3 = size * 60 / 100;
+    const int16_t dy = max<int16_t>(3, size * 26 / 100);
+
+    // Top line + upward curl
+    c.drawFastHLine(x, y, w1, color);
+    c.drawFastVLine(x + w1, y - 2, 3, color);
+    c.drawFastHLine(x + w1 - 2, y - 2, 2, color);
+
+    // Middle line + upward curl
+    c.drawFastHLine(x + 2, y + dy, w2 - 2, color);
+    c.drawFastVLine(x + w2, y + dy - 2, 3, color);
+    c.drawFastHLine(x + w2 - 2, y + dy - 2, 2, color);
+
+    // Bottom line + downward curl
+    c.drawFastHLine(x, y + dy * 2, w3, color);
+    c.drawFastVLine(x + w3, y + dy * 2, 3, color);
+    c.drawFastHLine(x + w3 - 2, y + dy * 2 + 2, 2, color);
+}
+
+void drawStarIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_t color) {
+    const float rInner = static_cast<float>(rOuter) * 0.40f;
+    int16_t px[10];
+    int16_t py[10];
+    for (int i = 0; i < 10; ++i) {
+        const float angle = -static_cast<float>(M_PI) / 2.0f +
+                            static_cast<float>(i) * (static_cast<float>(M_PI) / 5.0f);
+        const float rad = (i & 1) ? rInner : static_cast<float>(rOuter);
+        px[i] = cx + static_cast<int16_t>(roundf(cosf(angle) * rad));
+        py[i] = cy + static_cast<int16_t>(roundf(sinf(angle) * rad));
+    }
+    for (int i = 0; i < 10; ++i) {
+        const int next = (i + 1) % 10;
+        c.fillTriangle(cx, cy, px[i], py[i], px[next], py[next], color);
+    }
+}
+
 } // namespace ui

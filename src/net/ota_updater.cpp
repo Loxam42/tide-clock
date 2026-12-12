@@ -96,39 +96,46 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
         return false;
     }
 
-    // 1. Fetch manifest.json from GitHub Releases
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setTimeout(OTA_HTTP_TIMEOUT_MS / 1000 + 1);
+    // 1. Fetch manifest.json from GitHub Releases in a tight scope so TLS buffers
+    //    are released before starting the firmware binary download.
+    char newVer[32] = {};
+    char binUrl[256] = {};
+    char expSha[65] = {};
+    {
+        WiFiClientSecure client;
+        client.setInsecure();
+        client.setTimeout(OTA_HTTP_TIMEOUT_MS / 1000 + 1);
 
-    HTTPClient http;
-    http.setTimeout(OTA_HTTP_TIMEOUT_MS);
-    http.setConnectTimeout(OTA_HTTP_TIMEOUT_MS);
-    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+        HTTPClient http;
+        http.setTimeout(OTA_HTTP_TIMEOUT_MS);
+        http.setConnectTimeout(OTA_HTTP_TIMEOUT_MS);
+        http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+        http.useHTTP10(true);
 
-    if (!http.begin(client, OTA_MANIFEST_URL)) {
-        return false;
-    }
+        if (!http.begin(client, OTA_MANIFEST_URL)) {
+            return false;
+        }
 
-    esp_task_wdt_reset();
-    const int code = http.GET();
-    if (code != HTTP_CODE_OK) {
-        Serial.printf("[OTA] Manifest HTTP %d (no update applied).\n", code);
+        esp_task_wdt_reset();
+        const int code = http.GET();
+        if (code != HTTP_CODE_OK) {
+            Serial.printf("[OTA] Manifest HTTP %d (no update applied).\n", code);
+            http.end();
+            return false;
+        }
+
+        JsonDocument doc;
+        const DeserializationError err = deserializeJson(doc, http.getStream());
         http.end();
-        return false;
-    }
+        if (err) {
+            Serial.printf("[OTA] Manifest JSON error: %s\n", err.c_str());
+            return false;
+        }
 
-    JsonDocument doc;
-    const DeserializationError err = deserializeJson(doc, http.getStream());
-    http.end();
-    if (err) {
-        Serial.printf("[OTA] Manifest JSON error: %s\n", err.c_str());
-        return false;
+        strncpy(newVer, doc["version"] | "", sizeof(newVer) - 1);
+        strncpy(binUrl, doc["url"]     | "", sizeof(binUrl) - 1);
+        strncpy(expSha, doc["sha256"]  | "", sizeof(expSha) - 1);
     }
-
-    const char* newVer  = doc["version"] | "";
-    const char* binUrl  = doc["url"]     | "";
-    const char* expSha  = doc["sha256"]  | "";
 
     if (newVer[0] == '\0' || binUrl[0] == '\0') {
         Serial.println("[OTA] Manifest missing version or url.");
@@ -195,8 +202,16 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
         return false;
     }
 
+    constexpr size_t kOtaChunkSize = 4096;
+    uint8_t* buf = static_cast<uint8_t*>(malloc(kOtaChunkSize));
+    if (!buf) {
+        Serial.println("[OTA] Failed to allocate download buffer.");
+        Update.abort();
+        dlHttp.end();
+        return false;
+    }
+
     WiFiClient* stream = dlHttp.getStreamPtr();
-    uint8_t buf[4096];
     size_t totalWritten = 0;
     uint32_t lastDataMs = millis();
 
@@ -204,11 +219,12 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
         esp_task_wdt_reset();
         const size_t avail = stream->available();
         if (avail > 0) {
-            const size_t toRead = (avail > sizeof(buf)) ? sizeof(buf) : avail;
+            const size_t toRead = (avail > kOtaChunkSize) ? kOtaChunkSize : avail;
             const int readLen = stream->readBytes(buf, toRead);
             if (readLen > 0) {
                 if (Update.write(buf, static_cast<size_t>(readLen)) != static_cast<size_t>(readLen)) {
                     Serial.printf("[OTA] Update.write error: %s\n", Update.errorString());
+                    free(buf);
                     Update.abort();
                     dlHttp.end();
                     return false;
@@ -220,6 +236,7 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
             if (!stream->connected()) break;
             if (millis() - lastDataMs > OTA_HTTP_TIMEOUT_MS) {
                 Serial.println("[OTA] Stream read timeout.");
+                free(buf);
                 Update.abort();
                 dlHttp.end();
                 return false;
@@ -227,6 +244,7 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
             delay(5);
         }
     }
+    free(buf);
     dlHttp.end();
 
     if (contentLen > 0 && totalWritten != static_cast<size_t>(contentLen)) {

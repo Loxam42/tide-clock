@@ -12,8 +12,8 @@
 #include <math.h>
 #include <string.h>
 
-static constexpr uint32_t WEATHER_MAGIC   = 0x4C425732; // "LBW2"
-static constexpr uint16_t WEATHER_VERSION = 2;
+static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
+static constexpr uint16_t WEATHER_VERSION = 3;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -93,28 +93,32 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     char url[420];
     snprintf(
         url, sizeof(url),
-        "https://api.open-meteo.com/v1/forecast"
+        "http://api.open-meteo.com/v1/forecast"
         "?latitude=%.3f&longitude=%.3f"
         "&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
         "&hourly=temperature_2m,weather_code"
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum"
-        "&past_days=2&forecast_days=4&timezone=Europe%%2FParis",
+        "&past_days=2&forecast_days=7&timezone=Europe%%2FParis",
         LA_BAULE_LAT, LA_BAULE_LON);
 
-    WiFiClientSecure client;
-    client.setInsecure();
+    WiFiClient client;
     client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
 
     HTTPClient http;
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.useHTTP10(true);
 
-    if (!http.begin(client, url)) return false;
+    if (!http.begin(client, url)) {
+        Serial.println("[METEO] http.begin failed");
+        return false;
+    }
 
     esp_task_wdt_reset();
     const int code = http.GET();
     if (code != HTTP_CODE_OK) {
+        Serial.printf("[METEO] HTTP %d\n", code);
         http.end();
         return false;
     }
@@ -138,7 +142,10 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     const DeserializationError err = deserializeJson(
         doc, http.getStream(), DeserializationOption::Filter(filter));
     http.end();
-    if (err) return false;
+    if (err) {
+        Serial.printf("[METEO] JSON error: %s\n", err.c_str());
+        return false;
+    }
 
     JsonObjectConst cur    = doc["current"];
     JsonObjectConst hourly = doc["hourly"];
@@ -153,7 +160,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     next.windGustKmh  = cur["wind_gusts_10m"] | next.windKmh;
     next.windDirDeg   = static_cast<int16_t>(cur["wind_direction_10m"] | 0);
 
-    // Hourly array has 2 past days (48h) + 4 forecast days (96h): Today 00h..23h is indices [48..71]
+    // Hourly array has 2 past days (48h) + 7 forecast days (168h): Today..J+6 starts at [48]
     JsonArrayConst hTemp = hourly["temperature_2m"];
     JsonArrayConst hCode = hourly["weather_code"];
     if (!hTemp.isNull() && !hCode.isNull() && hTemp.size() >= 72 && hCode.size() >= 72) {
@@ -163,6 +170,15 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
             next.hourlyWmo[h]   = static_cast<uint8_t>(hCode[48 + h] | 0);
         }
         next.hourlyValid = true;
+
+        next.hourly7dValid = (hCode.size() >= 216);
+        if (next.hourly7dValid) {
+            for (int d = 0; d < 7; ++d) {
+                for (int h = 0; h < 24; ++h) {
+                    next.hourlyWmo7d[d][h] = static_cast<uint8_t>(hCode[48 + d * 24 + h] | 0);
+                }
+            }
+        }
     }
 
     // Daily array has past_days=2 ([0],[1]) then Today ([2])..J+3 ([5])
@@ -199,25 +215,29 @@ static bool fetchOpenMeteoMarine(WeatherCache& next) {
     char url[220];
     snprintf(
         url, sizeof(url),
-        "https://marine-api.open-meteo.com/v1/marine"
+        "http://marine-api.open-meteo.com/v1/marine"
         "?latitude=%.3f&longitude=%.3f"
         "&current=sea_surface_temperature,wave_height",
         LA_BAULE_LAT, LA_BAULE_LON);
 
-    WiFiClientSecure client;
-    client.setInsecure();
+    WiFiClient client;
     client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
 
     HTTPClient http;
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.useHTTP10(true);
 
-    if (!http.begin(client, url)) return false;
+    if (!http.begin(client, url)) {
+        Serial.println("[MARINE] http.begin failed");
+        return false;
+    }
 
     esp_task_wdt_reset();
     const int code = http.GET();
     if (code != HTTP_CODE_OK) {
+        Serial.printf("[MARINE] HTTP %d\n", code);
         http.end();
         return false;
     }
@@ -225,7 +245,10 @@ static bool fetchOpenMeteoMarine(WeatherCache& next) {
     JsonDocument doc;
     const DeserializationError err = deserializeJson(doc, http.getStream());
     http.end();
-    if (err) return false;
+    if (err) {
+        Serial.printf("[MARINE] JSON error: %s\n", err.c_str());
+        return false;
+    }
 
     JsonObjectConst cur = doc["current"];
     if (cur.isNull()) return false;
@@ -248,12 +271,17 @@ static bool fetchArsCoquesAlert(WeatherCache& next) {
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.useHTTP10(true);
 
-    if (!http.begin(client, ARS_ALERT_URL)) return false;
+    if (!http.begin(client, ARS_ALERT_URL)) {
+        Serial.println("[ARS] http.begin failed");
+        return false;
+    }
 
     esp_task_wdt_reset();
     const int code = http.GET();
     if (code != HTTP_CODE_OK) {
+        Serial.printf("[ARS] HTTP %d\n", code);
         http.end();
         return false;
     }
@@ -261,7 +289,10 @@ static bool fetchArsCoquesAlert(WeatherCache& next) {
     JsonDocument doc;
     const DeserializationError err = deserializeJson(doc, http.getStream());
     http.end();
-    if (err) return false;
+    if (err) {
+        Serial.printf("[ARS] JSON error: %s\n", err.c_str());
+        return false;
+    }
 
     const char* lvl = doc["level"] | "ok";
     const char* lbl = doc["label"] | "";
@@ -305,7 +336,8 @@ SyncResult performOnlineSync(WeatherCache& cache, bool keepWifiConnected) {
         esp_task_wdt_reset();
 
         // Preserve existing marine/ARS data if one sub-request fails
-        WeatherCache next = cache;
+        static WeatherCache next;
+        next         = cache;
         next.magic   = WEATHER_MAGIC;
         next.version = WEATHER_VERSION;
 
@@ -366,4 +398,8 @@ const char* degToFrenchCompass(int16_t deg) {
     int d = deg % 360;
     if (d < 0) d += 360;
     return kDirs[((d + 22) / 45) % 8];
+}
+
+bool isRainyWmo(uint8_t code) {
+    return code >= 51; // Drizzle, rain, snow, showers, thunderstorm
 }

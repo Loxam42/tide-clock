@@ -111,13 +111,20 @@ static uint32_t todayYmdKey(time_t nowUtc) {
                                  tmLoc.tm_mday);
 }
 
+static bool isDaylightForChime(const DashboardState& dash, float depH) {
+    if (dash.astro.sunValid) {
+        return (depH >= dash.astro.sunriseLocalH && depH <= dash.astro.sunsetLocalH);
+    }
+    return (depH >= COQUES_CHIME_MIN_H && depH <= COQUES_CHIME_MAX_H);
+}
+
 static void maybePlayCoquesChime(time_t nowUtc, const DashboardState& dash) {
     const CoquesPlan& plan = dash.tides.coques;
     if (!dash.tides.valid || !plan.todayIsBest || !plan.hasHighCoeff) return;
     if (!isCoquesSafeForChime(dash)) return;
 
     const float depH = plan.todayBestDepHour;
-    if (depH < COQUES_CHIME_MIN_H || depH > COQUES_CHIME_MAX_H) return;
+    if (!isDaylightForChime(dash, depH)) return;
 
     const float nowH = dash.tides.nowLocalHour;
     if (nowH < (depH - 0.10f) || nowH > (depH + 0.35f)) return;
@@ -147,7 +154,7 @@ static uint32_t secondsUntilNextWake(time_t nowUtc, const DashboardState& dash) 
     const CoquesPlan& plan = dash.tides.coques;
     if (dash.tides.valid && plan.todayIsBest && plan.hasHighCoeff && isCoquesSafeForChime(dash)) {
         const float depH = plan.todayBestDepHour;
-        if (depH >= COQUES_CHIME_MIN_H && depH <= COQUES_CHIME_MAX_H) {
+        if (isDaylightForChime(dash, depH)) {
             const float nowH = static_cast<float>(tmLoc.tm_hour) +
                                static_cast<float>(tmLoc.tm_min) / 60.0f +
                                static_cast<float>(tmLoc.tm_sec) / 3600.0f;
@@ -234,12 +241,13 @@ void setup() {
                   sensors.tempC, sensors.humidityPct, sensors.shtValid,
                   sensors.batteryV, sensors.batteryPct, sensors.batteryLow);
 
-    // 3. Load cached weather from NVS
-    WeatherCache weather = {};
+    // 3. Load cached weather from NVS (static to keep loopTask stack small)
+    static WeatherCache weather;
+    weather = {};
     loadWeatherCache(weather);
 
     // 4. Initialize 4-gray E-Ink canvas
-    EpdGray4 epd;
+    static EpdGray4 epd;
     const bool epdReady = epd.begin();
     if (!epdReady) {
         Serial.println("[EPD] FATAL: Framebuffer alloc failed!");
@@ -297,7 +305,8 @@ void setup() {
     }
 
     // 7. Compute 100% offline tides & astronomy using RTC timestamp
-    DashboardState dash = {};
+    static DashboardState dash;
+    dash = {};
     dash.nowUtc     = nowUtc;
     dash.sensors    = sensors;
     dash.weather    = weather;
@@ -305,8 +314,12 @@ void setup() {
     dash.activeView = static_cast<DisplayView>(rtcActiveView);
 
     esp_task_wdt_reset();
-    computeOrLoadTides(nowUtc, dash.tides);
+    const bool weatherFresh = weather.valid &&
+                              weather.fetchedAtUtc > 0 &&
+                              nowUtc >= weather.fetchedAtUtc &&
+                              (nowUtc - weather.fetchedAtUtc) <= WEATHER_MAX_AGE_SEC;
     computeAstronomy(nowUtc, dash.astro);
+    computeOrLoadTides(nowUtc, &weather, weatherFresh, dash.tides);
 
     if (dash.tides.valid && dash.tides.coques.bestIndex >= 0) {
         const CoquesSlot& best = dash.tides.coques.slots[dash.tides.coques.bestIndex];

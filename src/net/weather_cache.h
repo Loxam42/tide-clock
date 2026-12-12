@@ -32,6 +32,10 @@ struct WeatherCache {
     uint8_t      hourlyWmo[24];
     bool         hourlyValid;
 
+    // 7-day hourly weather codes (Today..J+6) for rain-free Coques filtering
+    uint8_t      hourlyWmo7d[7][24];
+    bool         hourly7dValid;
+
     // 48h heavy-rain runoff check (past 2 days precipitation sum)
     float        rainPast48hMm;
     bool         rainAlert48h;
@@ -69,3 +73,4 @@ void wifiDisconnectAndOff();
 
 const char* wmoToFrenchLabel(uint8_t code);
 const char* degToFrenchCompass(int16_t deg);
+bool        isRainyWmo(uint8_t code);

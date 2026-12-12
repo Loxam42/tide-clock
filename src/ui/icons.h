@@ -24,4 +24,10 @@ void drawBatteryIcon(Gray4Canvas& c, int16_t x, int16_t y, uint8_t pct, bool isL
 void drawWifiIcon(Gray4Canvas& c, int16_t cx, int16_t bottomY, bool connected,
                   uint8_t fgColor, uint8_t dimColor);
 
+// Horizontal breeze lines wind icon
+void drawWindIcon(Gray4Canvas& c, int16_t x, int16_t y, int16_t size, uint8_t color = G_BLACK);
+
+// Crisp filled 5-pointed star
+void drawStarIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_t color = G_BLACK);
+
 } // namespace ui

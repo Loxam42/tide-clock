@@ -2,6 +2,7 @@
 #include "StationConfig.h"
 #include "astronomy.h"
 #include "config.h"
+#include "net/weather_cache.h"
 
 #include <Tides.h>
 #include <esp_task_wdt.h>
@@ -69,7 +70,23 @@ static void populateDay(int y, int m, int d, int wday, double utcOffH,
     }
 }
 
-static void evaluateCoquesWeek(TideSnapshot& snap) {
+static bool hasRainDuringOuting(int dayIdx, float depH, float bmH,
+                                const WeatherCache* weather, bool weatherFresh) {
+    if (!weatherFresh || !weather || !weather->hourly7dValid) return false;
+    if (dayIdx < 0 || dayIdx >= 7) return false;
+
+    const int hStart = constrain(static_cast<int>(floorf(depH)), 0, 23);
+    const int hEnd   = constrain(static_cast<int>(ceilf(bmH + 0.5f)), hStart, 23);
+    for (int h = hStart; h <= hEnd; ++h) {
+        if (isRainyWmo(weather->hourlyWmo7d[dayIdx][h])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void evaluateCoquesWeek(TideSnapshot& snap, const WeatherCache* weather,
+                               bool weatherFresh) {
     CoquesPlan& plan = snap.coques;
     plan = {};
     plan.bestIndex = -1;
@@ -101,8 +118,12 @@ static void evaluateCoquesWeek(TideSnapshot& snap) {
             if (dIdx == 0 && bmH < (snap.nowLocalHour - 0.1f)) {
                 continue;
             }
-            // Exclude lunch window strictly (12h00..14h00)
-            if (bmH >= COQUES_LUNCH_START_H && bmH <= COQUES_LUNCH_END_H) {
+            // Exclude whenever either Dep or BM (or interval [depH, bmH]) touches 12h..14h
+            if (depH < COQUES_LUNCH_END_H && bmH > COQUES_LUNCH_START_H) {
+                continue;
+            }
+            // Exclude if rain is forecasted during the fishing outing
+            if (hasRainDuringOuting(dIdx, depH, bmH, weather, weatherFresh)) {
                 continue;
             }
             // Require sufficient daylight to walk out and return safely
@@ -183,7 +204,8 @@ static void evaluateCoquesWeek(TideSnapshot& snap) {
     }
 }
 
-bool computeOrLoadTides(time_t nowUtc, TideSnapshot& out) {
+bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
+                        bool weatherFresh, TideSnapshot& out) {
     out = {};
     struct tm tmLocal = {};
     localtime_r(&nowUtc, &tmLocal);
@@ -274,7 +296,7 @@ bool computeOrLoadTides(time_t nowUtc, TideSnapshot& out) {
     out.minHeightM = (minH < 90.0f) ? minH : 0.0f;
     out.maxHeightM = (maxH > -90.0f) ? maxH : 6.0f;
 
-    evaluateCoquesWeek(out);
+    evaluateCoquesWeek(out, weather, weatherFresh);
     out.valid = true;
     return true;
 }

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <time.h>
 
+struct WeatherCache;
+
 static constexpr int TIDE_SAMPLES_PER_DAY = 96; // 15-min resolution
 static constexpr int TIDE_DAYS_WINDOW     = 7;  // [0]=Today .. [6]=Today+6
 static constexpr int COQUES_MAX_SLOTS     = 5;
@@ -63,8 +65,10 @@ struct TideSnapshot {
 };
 
 // Computes (or restores from RTC Slow RAM cache) 7 days of tides starting Today
-// plus Today/Tomorrow 96-pt curves, and evaluates chronological Coques outings.
-bool computeOrLoadTides(time_t nowUtc, TideSnapshot& out);
+// plus Today/Tomorrow 96-pt curves, and evaluates chronological Coques outings
+// (excluding lunch overlap 12h-14h and rainy hourly forecast windows).
+bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
+                        bool weatherFresh, TideSnapshot& out);
 
 // Formats a decimal hour (e.g. 14.75) as "14h45".
 void formatFrenchHour(float localHour, char* buf, size_t bufLen);

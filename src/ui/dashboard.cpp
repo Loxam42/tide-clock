@@ -72,11 +72,9 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
         formatFrenchHour(st.astro.sunriseLocalH, sr, sizeof(sr));
         formatFrenchHour(st.astro.sunsetLocalH, ss, sizeof(ss));
         snprintf(sunBuf, sizeof(sunBuf), "%s -> %s", sr, ss);
-        ui::drawSunHorizonIcon(c, 294, 22, 16, true);
-        // Re-draw sun icon in white/light-gray on dark header
-        c.drawFastHLine(286, 24, 16, G_WHITE);
-        c.fillCircle(294, 22, 4, G_LIGHT_GRAY);
-        drawTextFR(c, 308, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
+        c.drawFastHLine(284, 24, 16, G_WHITE);
+        c.fillCircle(292, 22, 4, G_LIGHT_GRAY);
+        drawTextFR(c, 306, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
     }
 
     // Center-Right: Indoor Temperature labeled "Maison" with °C (NO humidity)
@@ -88,12 +86,11 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
     }
     drawTextFR(c, 444, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
 
-    // Battery + Brand ("Hubault Technologies")
-    ui::drawBatteryIcon(c, 586, 15, st.sensors.batteryPct, st.sensors.batteryLow,
-                        G_WHITE, G_BLACK);
+    // Battery icon shown ONLY when it is time to recharge (< 3.55V)
     if (st.sensors.batteryLow) {
-        c.fillRoundRect(578, 29, 64, 12, 3, G_WHITE);
-        drawCenteredTextFR(c, 610, 38, nullptr, G_BLACK, "RECHARGER");
+        ui::drawBatteryIcon(c, 580, 15, st.sensors.batteryPct, true, G_WHITE, G_BLACK);
+        c.fillRoundRect(574, 29, 64, 12, 3, G_WHITE);
+        drawCenteredTextFR(c, 606, 38, nullptr, G_BLACK, "RECHARGER");
     }
 
     drawRightTextFR(c, 786, 26, &FreeSans9pt7b, G_LIGHT_GRAY, BRAND_NAME);
@@ -207,17 +204,21 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         }
     }
 
-    // Top status strip above plotTop (y=52..70): State + Height + Coeff
+    // Top status strip above plotTop (y=52..70): State + Height + Highlighted Day Coefficient
     ui::drawTideArrow(c, GX + 8, GY + 8, 12, ts.isRising);
     char hdrStat[48];
     snprintf(hdrStat, sizeof(hdrStat), "%s · %.1fm",
              ts.isRising ? "Montante" : "Descendante", ts.currentHeightM);
     drawTextFR(c, GX + 20, GY + 13, &FreeSansBold9pt7b, G_BLACK, hdrStat);
 
-    char coeffHdr[28];
-    snprintf(coeffHdr, sizeof(coeffHdr), "Coeff %u (AM %u/PM %u)",
-             ts.currentCoeff, today.amCoeff, today.pmCoeff);
-    drawRightTextFR(c, GX + GW, GY + 13, &FreeSansBold9pt7b, G_BLACK, coeffHdr);
+    char amPmStr[20];
+    snprintf(amPmStr, sizeof(amPmStr), "AM %u · PM %u", today.amCoeff, today.pmCoeff);
+    drawRightTextFR(c, GX + GW - 94, GY + 13, nullptr, G_DARK_GRAY, amPmStr);
+
+    c.fillRoundRect(GX + GW - 88, GY - 1, 88, 19, 4, G_BLACK);
+    char coeffBadge[16];
+    snprintf(coeffBadge, sizeof(coeffBadge), "COEFF %u", ts.currentCoeff);
+    drawCenteredTextFR(c, GX + GW - 44, GY + 13, &FreeSansBold9pt7b, G_WHITE, coeffBadge);
 
     // Live vertical progression line (no digital clock needed)
     const int16_t nowX = hourToX(ts.nowLocalHour);
@@ -276,50 +277,58 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             drawRightTextFR(c, X + W - 12, Y + 18, nullptr, G_DARK_GRAY, ageBuf);
         }
 
-        // Left half: Air temperature (°C), icon, WMO label, wind
-        ui::drawWeatherIcon(c, X + 36, Y + 64, 44, st.weather.wmoCode);
+        // Left half: Current Air (°C), WMO label, Wind icon + speed (no direction), Mer + Houle
+        ui::drawWeatherIcon(c, X + 32, Y + 56, 36, st.weather.wmoCode);
         char airBuf[16];
         snprintf(airBuf, sizeof(airBuf), "%.0f°C", st.weather.tempC);
-        drawTextFR(c, X + 68, Y + 71, &FreeSansBold18pt7b, G_BLACK, airBuf);
+        drawTextFR(c, X + 58, Y + 64, &FreeSansBold18pt7b, G_BLACK, airBuf);
 
-        drawTextFR(c, X + 14, Y + 104, &FreeSansBold9pt7b, G_BLACK,
+        drawTextFR(c, X + 14, Y + 86, &FreeSans9pt7b, G_BLACK,
                    wmoToFrenchLabel(st.weather.wmoCode));
 
-        char windBuf[36];
-        snprintf(windBuf, sizeof(windBuf), "Vent %s %.0f km/h (raf. %.0f)",
-                 degToFrenchCompass(st.weather.windDirDeg),
+        // Wind icon + speed (no compass direction)
+        ui::drawWindIcon(c, X + 14, Y + 95, 16, G_BLACK);
+        char windBuf[28];
+        snprintf(windBuf, sizeof(windBuf), "%.0f km/h (raf. %.0f)",
                  st.weather.windKmh, st.weather.windGustKmh);
-        drawTextFR(c, X + 14, Y + 126, nullptr, G_DARK_GRAY, windBuf);
+        drawTextFR(c, X + 36, Y + 106, nullptr, G_DARK_GRAY, windBuf);
 
-        // Right half: Sea Water Temp (°C) + Swell (Houle) + Tomorrow preview
-        const int16_t RX = X + 224;
-        c.drawFastVLine(RX - 8, Y + 32, H - 40, G_LIGHT_GRAY);
-
-        // Sea water pill
-        c.fillRoundRect(RX, Y + 34, 196, 36, 6, G_BLACK);
-        char seaBuf[24];
+        // Sea Water Temp (°C) + Swell (Houle) pill
+        c.fillRoundRect(X + 12, Y + 114, 198, 22, 5, G_BLACK);
+        char marineBuf[36];
         if (st.weather.marineValid) {
-            snprintf(seaBuf, sizeof(seaBuf), "Eau mer : %.0f°C", st.weather.seaTempC);
+            snprintf(marineBuf, sizeof(marineBuf), "Mer %.0f°C · Houle %.1fm",
+                     st.weather.seaTempC, st.weather.waveHeightM);
         } else {
-            snprintf(seaBuf, sizeof(seaBuf), "Eau mer : --°C");
+            snprintf(marineBuf, sizeof(marineBuf), "Mer --°C · Houle --m");
         }
-        drawCenteredTextFR(c, RX + 98, Y + 58, &FreeSansBold12pt7b, G_WHITE, seaBuf);
+        drawCenteredTextFR(c, X + 111, Y + 129, &FreeSansBold9pt7b, G_WHITE, marineBuf);
 
-        // Swell (Houle)
-        char houleBuf[28];
-        if (st.weather.marineValid) {
-            snprintf(houleBuf, sizeof(houleBuf), "Houle : %.1f m", st.weather.waveHeightM);
-        } else {
-            snprintf(houleBuf, sizeof(houleBuf), "Houle : -- m");
+        // Right half: 3-day forecast (Dem., J+2, J+3)
+        const int16_t FX   = X + 220;
+        const int16_t colW = 70;
+        for (int d = 1; d <= 3; ++d) {
+            const int16_t cx = FX + (d - 1) * colW + colW / 2;
+            c.drawFastVLine(FX + (d - 1) * colW, Y + 32, H - 40, G_LIGHT_GRAY);
+
+            char dayLbl[16];
+            if (st.tides.valid && d < TIDE_DAYS_WINDOW) {
+                snprintf(dayLbl, sizeof(dayLbl), "%s %d",
+                         kWeekdaysShort[st.tides.days[d].weekday % 7],
+                         st.tides.days[d].day);
+            } else {
+                snprintf(dayLbl, sizeof(dayLbl), "J+%d", d);
+            }
+            drawCenteredTextFR(c, cx, Y + 46, &FreeSansBold9pt7b, G_BLACK, dayLbl);
+
+            ui::drawWeatherIcon(c, cx, Y + 72, 24, st.weather.days[d].wmoCode);
+
+            char maxStr[12], minStr[12];
+            snprintf(maxStr, sizeof(maxStr), "%.0f°C", st.weather.days[d].tempMaxC);
+            snprintf(minStr, sizeof(minStr), "%.0f°C", st.weather.days[d].tempMinC);
+            drawCenteredTextFR(c, cx, Y + 106, &FreeSansBold9pt7b, G_BLACK, maxStr);
+            drawCenteredTextFR(c, cx, Y + 124, &FreeSans9pt7b, G_DARK_GRAY, minStr);
         }
-        drawTextFR(c, RX + 4, Y + 94, &FreeSansBold9pt7b, G_BLACK, houleBuf);
-
-        // Tomorrow min/max (°C)
-        char tomBuf[32];
-        snprintf(tomBuf, sizeof(tomBuf), "Dem. : %.0f°C / %.0f°C (%u%%)",
-                 st.weather.days[1].tempMinC, st.weather.days[1].tempMaxC,
-                 st.weather.days[1].precipProbPct);
-        drawTextFR(c, RX + 4, Y + 120, &FreeSans9pt7b, G_DARK_GRAY, tomBuf);
     } else {
         // Graceful offline alternative: 4-day Coefficient Trend bar chart
         drawTextFR(c, X + 12, Y + 19, &FreeSansBold9pt7b, G_BLACK,
@@ -420,14 +429,11 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
             formatFrenchHour(sl.bmHour, bmStr, sizeof(bmStr));
 
             if (sl.dayIdx == 0) {
-                snprintf(leftTxt, sizeof(leftTxt), "%sAuj. · C.%u",
-                         sl.isBest ? "* " : "", sl.coeff);
+                snprintf(leftTxt, sizeof(leftTxt), "Auj. · C.%u", sl.coeff);
             } else if (sl.dayIdx == 1) {
-                snprintf(leftTxt, sizeof(leftTxt), "%sDem. · C.%u",
-                         sl.isBest ? "* " : "", sl.coeff);
+                snprintf(leftTxt, sizeof(leftTxt), "Dem. · C.%u", sl.coeff);
             } else {
-                snprintf(leftTxt, sizeof(leftTxt), "%s%s %d · C.%u",
-                         sl.isBest ? "* " : "",
+                snprintf(leftTxt, sizeof(leftTxt), "%s %d · C.%u",
                          kWeekdaysShort[sl.weekday % 7], sl.day, sl.coeff);
             }
             snprintf(rightTxt, sizeof(rightTxt), "Dép. %s", depStr);
@@ -440,10 +446,14 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
                                               : "Morte-eau... petites coques");
                 snprintf(subTxt, sizeof(subTxt), "BM %s (%.1fm) · %s", bmStr, sl.bmHeightM, quip);
 
-                c.fillRoundRect(X + 10, ry, W - 20, cardH, 6, G_BLACK);
-                drawTextFR(c, X + 20, ry + 22, &FreeSansBold9pt7b, G_WHITE, leftTxt);
-                drawRightTextFR(c, X + W - 20, ry + 22, &FreeSansBold9pt7b, G_WHITE, rightTxt);
-                drawTextFR(c, X + 20, ry + cardH - 11, nullptr, G_LIGHT_GRAY, subTxt);
+                // White card + crisp 2px black border + black 5-pointed star (NOT black filled)
+                c.fillRoundRect(X + 10, ry, W - 20, cardH, 6, G_WHITE);
+                c.drawRoundRect(X + 10, ry, W - 20, cardH, 6, G_BLACK);
+                c.drawRoundRect(X + 11, ry + 1, W - 22, cardH - 2, 5, G_BLACK);
+                ui::drawStarIcon(c, X + 28, ry + 17, 7, G_BLACK);
+                drawTextFR(c, X + 42, ry + 22, &FreeSansBold9pt7b, G_BLACK, leftTxt);
+                drawRightTextFR(c, X + W - 20, ry + 22, &FreeSansBold9pt7b, G_BLACK, rightTxt);
+                drawTextFR(c, X + 20, ry + cardH - 11, nullptr, G_DARK_GRAY, subTxt);
             } else {
                 snprintf(subTxt, sizeof(subTxt), "BM %s (%.1fm)", bmStr, sl.bmHeightM);
                 c.fillRoundRect(X + 10, ry, W - 20, cardH, 6, G_WHITE);
