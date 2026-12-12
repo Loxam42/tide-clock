@@ -314,9 +314,11 @@ void setup() {
                                  (nowUtc < rtcLastOnlineSync) ||
                                  ((nowUtc - rtcLastOnlineSync) >= ONLINE_SYNC_INTERVAL_SEC);
 
+    const bool coldBootNeedsInitialCache = (trigger == WAKE_COLD_BOOT) && hasWifi && !weather.valid;
     const bool shouldSync =
         (trigger == WAKE_BTN_SYNC) ||
         portalConnected ||
+        coldBootNeedsInitialCache ||
         (trigger != WAKE_BTN_VIEW &&
          hasWifi &&
          !isQuietHours(nowUtc) &&
