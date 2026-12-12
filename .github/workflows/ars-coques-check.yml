@@ -113,6 +113,8 @@ jobs:
                   print(f"Warn reading {zfile}: {exc}")
 
           # 2. ARS / IFREMER site classifications for Coques in La Baule / Le Pouliguen
+          closed_site_msgs = {}
+          warn_site_msgs = {}
           try:
               gj = fetch_geojson_js("Coquillages_3.js")
               for feat in gj.get("features", []):
@@ -128,26 +130,35 @@ jobs:
                       cur_dt = (props.get("Dt plv") or "").strip()
                       short_site = re.sub(r"^IFREMER\s*-\s*", "", cur_site).strip() or "La Baule"
                       dt_tag = short_fr_date(cur_dt)
-                      dt_part = f" (ARS {dt_tag})" if dt_tag else " (ARS)"
 
                       if "interdit" in cl_norm or "ferm" in cl_norm or "mauvais" in cl_norm:
                           site = site or cur_site
                           sample_date = sample_date or cur_dt
                           if "mauvais" in qual_norm or "mauvais" in cl_norm:
-                              reason = f"{short_site} : qualité bactério mauvaise{dt_part}"
+                              base = "qualité bactério mauvaise"
                           else:
-                              reason = f"{short_site} : interdiction sanitaire{dt_part}"
-                          add_reason(closed_reasons, reason)
+                              base = "interdiction sanitaire"
+                          closed_site_msgs.setdefault(base, []).append((short_site, dt_tag))
                       elif "deconseill" in cl_norm:
                           site = site or cur_site
                           sample_date = sample_date or cur_dt
                           if qual_norm == "moyen":
-                              reason = f"{short_site} : qualité sanitaire moyenne{dt_part}"
+                              base = "qualité sanitaire moyenne"
                           elif qual_norm:
-                              reason = f"{short_site} : qualité {qual_raw.lower()}{dt_part}"
+                              base = f"qualité {qual_raw.lower()}"
                           else:
-                              reason = f"{short_site} : classement sanitaire déconseillé{dt_part}"
-                          add_reason(warn_reasons, reason)
+                              base = "classement sanitaire déconseillé"
+                          warn_site_msgs.setdefault(base, []).append((short_site, dt_tag))
+
+              def format_grouped_reasons(target, grouped):
+                  for base, entries in grouped.items():
+                      sites = " & ".join(s for s, _ in entries)
+                      dates = [d for _, d in entries if d]
+                      dt_str = f" (ARS {dates[-1]})" if dates else " (ARS)"
+                      add_reason(target, f"{sites} : {base}{dt_str}")
+
+              format_grouped_reasons(closed_reasons, closed_site_msgs)
+              format_grouped_reasons(warn_reasons, warn_site_msgs)
           except Exception as exc:
               print(f"Warn reading Coquillages_3.js: {exc}")
 

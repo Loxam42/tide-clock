@@ -141,15 +141,17 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
              kMonthsShort[tmLoc.tm_mon % 12]);
     drawTextFR(c, 14, 27, &FreeSansBold12pt7b, G_WHITE, locDateBuf);
 
-    // Center-Left: Sunrise -> Sunset (NO moon, NO day length)
+    // Center-Left: Sunrise -> Sunset (dynamically placed after date width to prevent overlap)
     if (st.astro.sunValid) {
         char sr[8], ss[8], sunBuf[28];
         formatFrenchHour(st.astro.sunriseLocalH, sr, sizeof(sr));
         formatFrenchHour(st.astro.sunsetLocalH, ss, sizeof(ss));
         snprintf(sunBuf, sizeof(sunBuf), "%s -> %s", sr, ss);
-        c.drawFastHLine(284, 24, 16, G_WHITE);
-        c.fillCircle(292, 22, 4, G_LIGHT_GRAY);
-        drawTextFR(c, 306, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
+        const int16_t dateEndX = 14 + measureTextFR(&FreeSansBold12pt7b, locDateBuf);
+        const int16_t sunX     = max<int16_t>(300, dateEndX + 12);
+        c.drawFastHLine(sunX, 24, 16, G_WHITE);
+        c.fillCircle(sunX + 8, 22, 4, G_LIGHT_GRAY);
+        drawTextFR(c, sunX + 20, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
     }
 
     // Center-Right: Indoor Temperature labeled "Maison" with °C (NO humidity)
@@ -159,11 +161,11 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
     } else {
         snprintf(houseBuf, sizeof(houseBuf), "Maison --°C");
     }
-    drawTextFR(c, 444, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
+    drawTextFR(c, 452, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
 
     // Wi-Fi icon shown ONLY when disconnected
     if (!st.lastWifiOk) {
-        const int16_t wifiX = st.sensors.batteryLow ? 560 : 594;
+        const int16_t wifiX = st.sensors.batteryLow ? 566 : 596;
         ui::drawWifiIcon(c, wifiX, 27, false, G_WHITE, G_LIGHT_GRAY);
     }
 
@@ -187,7 +189,7 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
     constexpr int16_t GX = 36;
     constexpr int16_t GY = 52;
     constexpr int16_t GW = 408;
-    const int16_t plotBot = hasHourlyBar ? 256 : 298;
+    const int16_t plotBot = hasHourlyBar ? 250 : 298;
     const int16_t plotTop = GY + 22;
     const int16_t plotH   = plotBot - plotTop;
 
@@ -275,11 +277,11 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         snprintf(hBuf, sizeof(hBuf), "%.1fm", ev.heightM);
 
         if (ev.isHigh) {
-            const int16_t ty = max<int16_t>(plotTop + 10, ey - 15);
+            const int16_t ty = max<int16_t>(plotTop + 3, ey - 22);
             drawCenteredTextFR(c, cx, ty, nullptr, G_BLACK, tBuf);
             drawCenteredTextFR(c, cx, ty + 9, nullptr, G_DARK_GRAY, hBuf);
         } else {
-            const int16_t ty = min<int16_t>(plotBot - 13, ey + 9);
+            const int16_t ty = min<int16_t>(plotBot - 19, ey + 6);
             drawCenteredTextFR(c, cx, ty, nullptr, G_BLACK, tBuf);
             drawCenteredTextFR(c, cx, ty + 9, nullptr, G_DARK_GRAY, hBuf);
         }
@@ -308,28 +310,28 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
     // Hour ticks along bottom of sinusoid (00h..24h every 3h)
     for (int hr = 0; hr <= 24; hr += 3) {
         const int16_t tx = hourToX(static_cast<float>(hr));
-        c.drawFastVLine(tx, plotBot, 4, G_BLACK);
+        c.drawFastVLine(tx, plotBot, 3, G_BLACK);
         char hLbl[6];
         snprintf(hLbl, sizeof(hLbl), "%02dh", hr % 24);
         if (hr == 0) {
-            drawTextFR(c, tx, plotBot + 14, nullptr, G_DARK_GRAY, hLbl);
+            drawTextFR(c, tx, plotBot + 5, nullptr, G_DARK_GRAY, hLbl);
         } else if (hr == 24) {
-            drawRightTextFR(c, tx, plotBot + 14, nullptr, G_DARK_GRAY, "00h");
+            drawRightTextFR(c, tx, plotBot + 5, nullptr, G_DARK_GRAY, "00h");
         } else {
-            drawCenteredTextFR(c, tx, plotBot + 14, nullptr, G_DARK_GRAY, hLbl);
+            drawCenteredTextFR(c, tx, plotBot + 5, nullptr, G_DARK_GRAY, hLbl);
         }
     }
 
     // Hourly weather bar BELOW the sinusoid (icon + temperature with just °, no C)
     if (hasHourlyBar) {
-        const int16_t wy = plotBot + 20; // y=276..316
-        c.fillRoundRect(GX, wy, GW, 40, 5, G_LIGHT_GRAY);
+        const int16_t wy = plotBot + 16; // y=266..314
+        c.fillRoundRect(GX, wy, GW, 48, 5, G_LIGHT_GRAY);
         for (int hr = 3; hr <= 21; hr += 3) {
             const int16_t cx = hourToX(static_cast<float>(hr));
-            ui::drawWeatherIcon(c, cx, wy + 13, 18, st.weather.hourlyWmo[hr]);
+            ui::drawWeatherIcon(c, cx, wy + 15, 18, st.weather.hourlyWmo[hr]);
             char tStr[8];
             snprintf(tStr, sizeof(tStr), "%d°", static_cast<int>(st.weather.hourlyTempC[hr]));
-            drawCenteredTextFR(c, cx, wy + 34, &FreeSansBold9pt7b, G_BLACK, tStr);
+            drawCenteredTextFR(c, cx, wy + 39, &FreeSansBold9pt7b, G_BLACK, tStr);
         }
     }
 }
@@ -360,15 +362,15 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
         snprintf(airBuf, sizeof(airBuf), "%.0f°C", st.weather.tempC);
         drawTextFR(c, X + 58, Y + 64, &FreeSansBold18pt7b, G_BLACK, airBuf);
 
-        drawTextFR(c, X + 14, Y + 86, &FreeSans9pt7b, G_BLACK,
+        drawTextFR(c, X + 14, Y + 83, &FreeSans9pt7b, G_BLACK,
                    wmoToFrenchLabel(st.weather.wmoCode));
 
         // Wind icon + speed (no compass direction)
-        ui::drawWindIcon(c, X + 14, Y + 95, 16, G_BLACK);
+        ui::drawWindIcon(c, X + 14, Y + 92, 14, G_BLACK);
         char windBuf[28];
         snprintf(windBuf, sizeof(windBuf), "%.0f km/h (raf. %.0f)",
                  st.weather.windKmh, st.weather.windGustKmh);
-        drawTextFR(c, X + 36, Y + 106, nullptr, G_DARK_GRAY, windBuf);
+        drawTextFR(c, X + 34, Y + 96, nullptr, G_DARK_GRAY, windBuf);
 
         // Sea Water Temp (°C) + Swell (Houle) pill
         c.fillRoundRect(X + 12, Y + 114, 198, 22, 5, G_BLACK);
@@ -514,7 +516,7 @@ void drawCoquesColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFres
         }
 
         drawCenteredTextFR(c, X + W / 2, curY + 18, &FreeSansBold9pt7b, G_WHITE, title);
-        drawCenteredWrappedSmall(c, X + W / 2, curY + 33, 10, W - 32, G_WHITE, detail);
+        drawCenteredWrappedSmall(c, X + W / 2, curY + 31, 11, W - 32, G_WHITE, detail);
         curY += 62;
     }
 

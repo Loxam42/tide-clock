@@ -465,10 +465,10 @@ void drawAccentMark(Gray4Canvas& canvas, const GFXfont* font,
         return;
     }
 
-    int16_t gx = cursorX + 1;
-    int16_t gw = 7;
-    int16_t gyTop = baselineY - 10;
-    int16_t gyBot = baselineY;
+    int16_t gx = cursorX;
+    int16_t gw = 5;
+    int16_t gyTop = baselineY + 2;
+    int16_t gyBot = baselineY + 7;
 
     if (font) {
         const uint8_t ch = static_cast<uint8_t>(g.ascii);
