@@ -141,17 +141,19 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
              kMonthsShort[tmLoc.tm_mon % 12]);
     drawTextFR(c, 14, 27, &FreeSansBold12pt7b, G_WHITE, locDateBuf);
 
-    // Center-Left: Sunrise -> Sunset (dynamically placed after date width to prevent overlap)
+    const int16_t dateEndX = 14 + measureTextFR(&FreeSansBold12pt7b, locDateBuf);
+    int16_t nextX = max<int16_t>(300, dateEndX + 10);
+
+    // Center-Left: Sunrise - Sunset (dynamically placed to guarantee zero overlap)
     if (st.astro.sunValid) {
-        char sr[8], ss[8], sunBuf[28];
+        char sr[8], ss[8], sunBuf[24];
         formatFrenchHour(st.astro.sunriseLocalH, sr, sizeof(sr));
         formatFrenchHour(st.astro.sunsetLocalH, ss, sizeof(ss));
-        snprintf(sunBuf, sizeof(sunBuf), "%s -> %s", sr, ss);
-        const int16_t dateEndX = 14 + measureTextFR(&FreeSansBold12pt7b, locDateBuf);
-        const int16_t sunX     = max<int16_t>(300, dateEndX + 12);
-        c.drawFastHLine(sunX, 24, 16, G_WHITE);
-        c.fillCircle(sunX + 8, 22, 4, G_LIGHT_GRAY);
-        drawTextFR(c, sunX + 20, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
+        snprintf(sunBuf, sizeof(sunBuf), "%s-%s", sr, ss);
+        c.drawFastHLine(nextX, 24, 14, G_WHITE);
+        c.fillCircle(nextX + 7, 22, 4, G_LIGHT_GRAY);
+        drawTextFR(c, nextX + 18, 27, &FreeSans9pt7b, G_WHITE, sunBuf);
+        nextX = nextX + 18 + measureTextFR(&FreeSans9pt7b, sunBuf) + 14;
     }
 
     // Center-Right: Indoor Temperature labeled "Maison" with °C (NO humidity)
@@ -161,11 +163,12 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
     } else {
         snprintf(houseBuf, sizeof(houseBuf), "Maison --°C");
     }
-    drawTextFR(c, 452, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
+    const int16_t houseX = max<int16_t>(448, nextX);
+    drawTextFR(c, houseX, 27, &FreeSansBold9pt7b, G_WHITE, houseBuf);
 
     // Wi-Fi icon shown ONLY when disconnected
     if (!st.lastWifiOk) {
-        const int16_t wifiX = st.sensors.batteryLow ? 566 : 596;
+        const int16_t wifiX = st.sensors.batteryLow ? 568 : 596;
         ui::drawWifiIcon(c, wifiX, 27, false, G_WHITE, G_LIGHT_GRAY);
     }
 
