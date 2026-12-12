@@ -1,0 +1,204 @@
+#include "icons.h"
+#include <math.h>
+
+namespace ui {
+
+void drawMoonPhaseIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, float phaseFrac) {
+    // phaseFrac: 0.0=New, 0.25=First Quarter, 0.5=Full, 0.75=Last Quarter
+    const float theta = phaseFrac * 2.0f * static_cast<float>(M_PI);
+    const float cosT  = cosf(theta);
+    const bool  waxing = (phaseFrac < 0.5f);
+
+    for (int16_t dy = -r; dy <= r; ++dy) {
+        const float yf = static_cast<float>(dy) / static_cast<float>(r);
+        const float rowHalf = sqrtf(fmaxf(0.0f, 1.0f - yf * yf));
+        const int16_t maxDx = static_cast<int16_t>(rowHalf * r + 0.5f);
+
+        for (int16_t dx = -maxDx; dx <= maxDx; ++dx) {
+            const float xf = static_cast<float>(dx) / static_cast<float>(r);
+            // Terminator boundary x_term = +/- rowHalf * cos(theta)
+            bool lit = false;
+            if (waxing) {
+                // Right side lit; terminator sweeps right->left as cosT goes +1 -> -1
+                lit = (xf >= rowHalf * cosT);
+            } else {
+                // Left side lit; terminator sweeps right->left as cosT goes -1 -> +1
+                lit = (xf <= -rowHalf * cosT);
+            }
+            c.drawPixel(cx + dx, cy + dy, lit ? G_WHITE : G_DARK_GRAY);
+        }
+    }
+
+    // Crisp outer ring
+    c.drawCircle(cx, cy, r, G_BLACK);
+}
+
+static void drawCloudShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t s,
+                           uint8_t fillColor, uint8_t outlineColor) {
+    const int16_t r1 = s * 22 / 100;
+    const int16_t r2 = s * 28 / 100;
+    const int16_t r3 = s * 20 / 100;
+    const int16_t baseY = cy + s * 14 / 100;
+
+    // Outline pass
+    c.fillCircle(cx - s * 20 / 100, baseY - r1 / 2, r1 + 1, outlineColor);
+    c.fillCircle(cx,                baseY - r2 * 70 / 100, r2 + 1, outlineColor);
+    c.fillCircle(cx + s * 22 / 100, baseY - r3 / 2, r3 + 1, outlineColor);
+    c.fillRect(cx - s * 22 / 100, baseY - r1 / 2, s * 44 / 100, r1 + 2, outlineColor);
+
+    // Fill pass
+    c.fillCircle(cx - s * 20 / 100, baseY - r1 / 2, r1 - 1, fillColor);
+    c.fillCircle(cx,                baseY - r2 * 70 / 100, r2 - 1, fillColor);
+    c.fillCircle(cx + s * 22 / 100, baseY - r3 / 2, r3 - 1, fillColor);
+    c.fillRect(cx - s * 21 / 100, baseY - r1 / 2 + 1, s * 42 / 100, r1 - 1, fillColor);
+}
+
+static void drawSunShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r) {
+    c.fillCircle(cx, cy, r, G_BLACK);
+    c.fillCircle(cx, cy, max(1, r - 2), G_LIGHT_GRAY);
+    c.drawCircle(cx, cy, r, G_BLACK);
+
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * static_cast<float>(M_PI) / 4.0f;
+        const int16_t x0 = cx + static_cast<int16_t>(cosf(a) * (r + 3));
+        const int16_t y0 = cy + static_cast<int16_t>(sinf(a) * (r + 3));
+        const int16_t x1 = cx + static_cast<int16_t>(cosf(a) * (r + 7));
+        const int16_t y1 = cy + static_cast<int16_t>(sinf(a) * (r + 7));
+        c.drawLine(x0, y0, x1, y1, G_BLACK);
+    }
+}
+
+void drawWeatherIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, uint8_t wmoCode) {
+    const int16_t sunR = size * 20 / 100;
+
+    if (wmoCode == 0) {
+        // Clear sky
+        drawSunShape(c, cx, cy, sunR + 2);
+        return;
+    }
+
+    if (wmoCode == 1 || wmoCode == 2) {
+        // Partly cloudy: sun behind smaller cloud
+        drawSunShape(c, cx - size * 14 / 100, cy - size * 14 / 100, max(4, sunR - 1));
+        drawCloudShape(c, cx + size * 6 / 100, cy + size * 4 / 100, size * 86 / 100,
+                       G_WHITE, G_BLACK);
+        return;
+    }
+
+    if (wmoCode == 3) {
+        // Overcast
+        drawCloudShape(c, cx, cy, size, G_LIGHT_GRAY, G_BLACK);
+        return;
+    }
+
+    if (wmoCode == 45 || wmoCode == 48) {
+        // Fog
+        drawCloudShape(c, cx, cy - size * 10 / 100, size * 82 / 100, G_LIGHT_GRAY, G_DARK_GRAY);
+        for (int i = 0; i < 3; ++i) {
+            const int16_t fy = cy + size * 16 / 100 + i * 5;
+            c.drawFastHLine(cx - size * 28 / 100, fy, size * 56 / 100, G_BLACK);
+        }
+        return;
+    }
+
+    // Rain / Drizzle / Showers / Snow / Storm
+    drawCloudShape(c, cx, cy - size * 12 / 100, size * 90 / 100, G_LIGHT_GRAY, G_BLACK);
+
+    if (wmoCode >= 95) {
+        // Thunderstorm lightning bolt
+        const int16_t bx = cx;
+        const int16_t by = cy + size * 10 / 100;
+        c.fillTriangle(bx + 2, by, bx - 6, by + 10, bx + 1, by + 10, G_BLACK);
+        c.fillTriangle(bx - 1, by + 8, bx + 6, by + 8, bx - 3, by + 20, G_BLACK);
+    } else if (wmoCode == 71 || wmoCode == 73 || wmoCode == 75 || wmoCode == 77 ||
+               wmoCode == 85 || wmoCode == 86) {
+        // Snowflakes
+        for (int i = -1; i <= 1; ++i) {
+            const int16_t sx = cx + i * (size * 18 / 100);
+            const int16_t sy = cy + size * 24 / 100 + ((i == 0) ? 4 : 0);
+            c.fillCircle(sx, sy, 2, G_BLACK);
+        }
+    } else {
+        // Raindrops
+        const int drops = (wmoCode == 65 || wmoCode == 82) ? 4 : 3;
+        const int16_t span = size * 40 / 100;
+        for (int i = 0; i < drops; ++i) {
+            const int16_t rx = cx - span / 2 + (i * span) / max(1, drops - 1);
+            const int16_t ry = cy + size * 16 / 100 + ((i & 1) ? 4 : 0);
+            c.drawLine(rx, ry, rx - 3, ry + 8, G_BLACK);
+            c.drawLine(rx + 1, ry, rx - 2, ry + 8, G_BLACK);
+        }
+    }
+}
+
+void drawTideArrow(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, bool isRising) {
+    const int16_t half = size / 2;
+    if (isRising) {
+        // Upward bold arrow
+        c.fillTriangle(cx, cy - half, cx - half + 1, cy + 1, cx + half - 1, cy + 1, G_BLACK);
+        c.fillRect(cx - 2, cy, 5, half, G_BLACK);
+    } else {
+        // Downward bold arrow
+        c.fillRect(cx - 2, cy - half, 5, half, G_BLACK);
+        c.fillTriangle(cx, cy + half, cx - half + 1, cy - 1, cx + half - 1, cy - 1, G_BLACK);
+    }
+}
+
+void drawSunHorizonIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, bool isSunrise) {
+    const int16_t r = size * 28 / 100;
+    const int16_t hy = cy + 2;
+    c.drawFastHLine(cx - size / 2, hy, size, G_BLACK);
+    // Half sun above horizon
+    for (int16_t dy = -r; dy <= 0; ++dy) {
+        for (int16_t dx = -r; dx <= r; ++dx) {
+            if (dx * dx + dy * dy <= r * r) {
+                c.drawPixel(cx + dx, hy + dy, G_DARK_GRAY);
+            }
+        }
+    }
+    // Small direction arrow
+    const int16_t ay = hy - r - 6;
+    if (isSunrise) {
+        c.fillTriangle(cx, ay - 3, cx - 3, ay + 1, cx + 3, ay + 1, G_BLACK);
+    } else {
+        c.fillTriangle(cx, ay + 2, cx - 3, ay - 2, cx + 3, ay - 2, G_BLACK);
+    }
+}
+
+void drawBatteryIcon(Gray4Canvas& c, int16_t x, int16_t y, uint8_t pct, bool isLow,
+                     uint8_t fgColor, uint8_t bgColor) {
+    constexpr int16_t bw = 24;
+    constexpr int16_t bh = 12;
+    c.drawRect(x, y, bw, bh, fgColor);
+    c.fillRect(x + bw, y + 3, 3, bh - 6, fgColor);
+    c.fillRect(x + 1, y + 1, bw - 2, bh - 2, bgColor);
+
+    const int16_t fillW = static_cast<int16_t>((static_cast<uint32_t>(bw - 4) * pct) / 100U);
+    if (fillW > 0) {
+        c.fillRect(x + 2, y + 2, fillW, bh - 4, fgColor);
+    }
+    if (isLow) {
+        // Exclamation mark inside battery
+        c.fillRect(x + bw / 2 - 1, y + 2, 2, 5, fgColor);
+        c.fillRect(x + bw / 2 - 1, y + 8, 2, 2, fgColor);
+    }
+}
+
+void drawWifiIcon(Gray4Canvas& c, int16_t cx, int16_t bottomY, bool connected,
+                  uint8_t fgColor, uint8_t dimColor) {
+    const uint8_t col = connected ? fgColor : dimColor;
+    c.fillCircle(cx, bottomY - 1, 1, col);
+    for (int r = 4; r <= 10; r += 3) {
+        for (int deg = -48; deg <= 48; deg += 4) {
+            const float rad = static_cast<float>(deg) * static_cast<float>(M_PI) / 180.0f;
+            const int16_t px = cx + static_cast<int16_t>(sinf(rad) * r);
+            const int16_t py = bottomY - 1 - static_cast<int16_t>(cosf(rad) * r);
+            c.drawPixel(px, py, col);
+        }
+    }
+    if (!connected) {
+        c.drawLine(cx - 7, bottomY - 10, cx + 7, bottomY, fgColor);
+    }
+}
+
+} // namespace ui
