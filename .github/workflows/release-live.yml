@@ -1,0 +1,105 @@
+name: Release Firmware to Live Frames
+
+on:
+  push:
+    branches:
+      - live
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version string (defaults to YYYY.MM.DD-shortsha)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VER="${{ github.event.inputs.version }}"
+          else
+            SHORT_SHA="${GITHUB_SHA::7}"
+            DATE_STR=$(date -u +%Y.%m.%d-%H%M)
+            VER="${DATE_STR}-${SHORT_SHA}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Inject FW_VERSION into include/config.h
+        run: |
+          python3 - <<'EOF'
+          import re, os
+          ver = os.environ["VER"]
+          path = "include/config.h"
+          text = open(path, "r", encoding="utf-8").read()
+          new_text, count = re.subn(
+              r'#define\s+FW_VERSION\s+"[^"]*"',
+              f'#define FW_VERSION "{ver}"',
+              text,
+              count=1,
+          )
+          assert count == 1, "Failed to locate FW_VERSION in include/config.h"
+          open(path, "w", encoding="utf-8").write(new_text)
+          EOF
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO and build firmware
+        run: |
+          pip install --quiet platformio
+          pio run
+
+      - name: Package firmware.bin and manifest.json
+        run: |
+          mkdir -p dist
+          cp .pio/build/reterminal_e1001/firmware.bin dist/firmware.bin
+          SHA=$(sha256sum dist/firmware.bin | awk '{print $1}')
+          cat > dist/manifest.json <<EOF
+          {
+            "version": "${{ steps.ver.outputs.version }}",
+            "app": "la-baule-tide-clock",
+            "url": "https://github.com/${{ github.repository }}/releases/latest/download/firmware.bin",
+            "sha256": "${SHA}"
+          }
+          EOF
+          cat dist/manifest.json
+
+      - name: Publish GitHub Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "Live Release ${{ steps.ver.outputs.version }}"
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            dist/firmware.bin
+            dist/manifest.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
