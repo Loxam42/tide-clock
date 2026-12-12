@@ -13,15 +13,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Fetch ARS Pays de la Loire & Préfecture 44 status -> coques_alert.json
+      - name: Ensure poppler-utils (pdftotext) for official ARS PDF parsing
+        run: |
+          if ! command -v pdftotext >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq poppler-utils
+          fi
+
+      - name: Fetch ARS Pays de la Loire (map + PDF) & Préfecture 44 -> coques_alert.json
         run: |
           python3 - <<'EOF'
           import datetime
           import html
           import json
+          import os
           import re
+          import subprocess
+          import tempfile
           import unicodedata
           import urllib.request
+          import zlib
 
           BASE_ARS = "https://ars-pdl.fr/statistiques/Coquillages/Internet/data"
           PREF44_URL = (
@@ -112,53 +123,132 @@ jobs:
               except Exception as exc:
                   print(f"Warn reading {zfile}: {exc}")
 
-          # 2. ARS / IFREMER site classifications for Coques in La Baule / Le Pouliguen
-          closed_site_msgs = {}
-          warn_site_msgs = {}
+          # 2. ARS / IFREMER site status matching exact ARS map rule (Qualité = Bon/Moyen/Médiocre/Mauvais/Interdit)
+          ars_rank = 0
+          ars_advice = ""
+          ars_quality = ""
+          ars_pdf_url = ""
+          ecoli_val = None
+          toleree_reasons = []
+          warn_reasons = []
+
+          def extract_pdf_details(pdf_url):
+              if not pdf_url:
+                  return None, ""
+              try:
+                  req = urllib.request.Request(
+                      pdf_url,
+                      headers={"User-Agent": "LaBaule-TideClock-ARS-Check/1.2"}
+                  )
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      pdf_bytes = resp.read()
+              except Exception as exc:
+                  print(f"Warn downloading PDF {pdf_url}: {exc}")
+                  return None, ""
+
+              txt = ""
+              with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+                  tf.write(pdf_bytes)
+                  tmp_path = tf.name
+              try:
+                  res = subprocess.run(
+                      ["pdftotext", "-layout", tmp_path, "-"],
+                      capture_output=True, text=True, timeout=15
+                  )
+                  if res.returncode == 0:
+                      txt = res.stdout
+              except Exception as exc:
+                  print(f"Warn pdftotext failed ({exc}); using fallback.")
+              finally:
+                  try:
+                      os.unlink(tmp_path)
+                  except OSError:
+                      pass
+
+              if not txt:
+                  chunks = []
+                  for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.S):
+                      try:
+                          dec = zlib.decompress(m.group(1)).decode("latin-1", "ignore")
+                          for blk in re.findall(r"BT(.*?)ET", dec, re.S):
+                              parts = []
+                              for tok in re.finditer(r"\[(.*?)\]\s*TJ|\(([^()]*)\)\s*Tj", blk, re.S):
+                                  if tok.group(1) is not None:
+                                      parts.append("".join(re.findall(r"\(([^()]*)\)", tok.group(1))))
+                                  elif tok.group(2) is not None:
+                                      parts.append(tok.group(2))
+                              if parts:
+                                  chunks.append("".join(parts))
+                      except Exception:
+                          pass
+                  txt = "\n".join(chunks)
+
+              ecoli = None
+              m_ec = re.search(r"R[EÉ]SULTAT\s*:?\s*(\d{1,6})\s*Escherichia", txt, re.I)
+              if not m_ec:
+                  m_ec = re.search(r"R[EÉ]SULTAT\s*:?\s*\n\s*(\d{1,6})\b", txt, re.I)
+              if m_ec:
+                  try:
+                      ecoli = int(m_ec.group(1))
+                  except ValueError:
+                      ecoli = None
+
+              pdf_advice = ""
+              txt_norm = norm(txt)
+              if "cuisson indispensable" in txt_norm:
+                  pdf_advice = "Cuisson indispensable"
+              elif "cuisson des coquillages peches est vivement recommandee" in txt_norm or "cuisson recommandee" in txt_norm:
+                  pdf_advice = "Cuisson recommandée"
+              return ecoli, pdf_advice
+
           try:
               gj = fetch_geojson_js("Coquillages_3.js")
+              candidates = []
               for feat in gj.get("features", []):
                   props = feat.get("properties", {})
                   commune = (props.get("Commune") or "").upper()
                   espece = norm(props.get("Espece"))
                   if ("BAULE" in commune or "POULIGUEN" in commune) and "coque" in espece:
-                      classement = (props.get("Classement") or "").strip()
-                      cl_norm = norm(classement)
                       qual_raw = (props.get("Qualité") or "").strip()
                       qual_norm = norm(qual_raw)
                       cur_site = (props.get("Nom du site") or "").strip()
                       cur_dt = (props.get("Dt plv") or "").strip()
+                      cur_pdf = (props.get("Lien vers la fiche") or "").strip()
                       short_site = re.sub(r"^IFREMER\s*-\s*", "", cur_site).strip() or "La Baule"
                       dt_tag = short_fr_date(cur_dt)
 
-                      if "interdit" in cl_norm or "ferm" in cl_norm or "mauvais" in cl_norm:
-                          site = site or cur_site
-                          sample_date = sample_date or cur_dt
-                          if "mauvais" in qual_norm or "mauvais" in cl_norm:
-                              base = "qualité bactério mauvaise"
-                          else:
-                              base = "interdiction sanitaire"
-                          closed_site_msgs.setdefault(base, []).append((short_site, dt_tag))
-                      elif "deconseill" in cl_norm:
-                          site = site or cur_site
-                          sample_date = sample_date or cur_dt
-                          if qual_norm == "moyen":
-                              base = "qualité sanitaire moyenne"
-                          elif qual_norm:
-                              base = f"qualité {qual_raw.lower()}"
-                          else:
-                              base = "classement sanitaire déconseillé"
-                          warn_site_msgs.setdefault(base, []).append((short_site, dt_tag))
+                      rank = 0
+                      if qual_norm in ("mauvais", "interdit"):
+                          rank = 3
+                      elif qual_norm == "mediocre":
+                          rank = 2
+                      elif qual_norm == "moyen":
+                          rank = 1
 
-              def format_grouped_reasons(target, grouped):
-                  for base, entries in grouped.items():
-                      sites = " & ".join(s for s, _ in entries)
-                      dates = [d for _, d in entries if d]
-                      dt_str = f" (ARS {dates[-1]})" if dates else " (ARS)"
-                      add_reason(target, f"{sites} : {base}{dt_str}")
+                      if rank > 0:
+                          prio_baule = 1 if ("BAULE" in commune or "BENOIT" in cur_site.upper()) else 0
+                          candidates.append((rank, prio_baule, cur_site, short_site, cur_dt, dt_tag, qual_raw, qual_norm, cur_pdf))
 
-              format_grouped_reasons(closed_reasons, closed_site_msgs)
-              format_grouped_reasons(warn_reasons, warn_site_msgs)
+              if candidates:
+                  candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+                  best = candidates[0]
+                  ars_rank, _, site, short_site, sample_date, dt_tag, ars_quality, qual_norm, ars_pdf_url = best
+                  ecoli_val, pdf_advice = extract_pdf_details(ars_pdf_url)
+                  ec_part = f"{ecoli_val} E.coli" if ecoli_val is not None else "ARS"
+                  dt_part = f", {dt_tag}" if dt_tag else ""
+
+                  if ars_rank == 3:
+                      ars_advice = "Ramassage interdit"
+                      msg = f"{short_site} : qualité {ars_quality.lower()} ({ec_part}{dt_part})"
+                      add_reason(closed_reasons, msg)
+                  elif ars_rank == 2:
+                      ars_advice = pdf_advice or "Cuisson indispensable"
+                      msg = f"{short_site} : qualité médiocre ({ec_part}{dt_part})"
+                      add_reason(warn_reasons, msg)
+                  elif ars_rank == 1:
+                      ars_advice = pdf_advice or "Cuisson recommandée"
+                      msg = f"{short_site} : qualité moyenne ({ec_part}{dt_part})"
+                      add_reason(toleree_reasons, msg)
           except Exception as exc:
               print(f"Warn reading Coquillages_3.js: {exc}")
 
@@ -239,24 +329,35 @@ jobs:
 
           if closed_reasons:
               level = "closed"
-              all_reasons = closed_reasons + warn_reasons
+              advice = "Ramassage interdit"
+              all_reasons = closed_reasons + warn_reasons + toleree_reasons
           elif warn_reasons:
               level = "warn"
+              advice = ars_advice or "Cuisson indispensable"
               all_reasons = warn_reasons
+          elif toleree_reasons:
+              level = "toleree"
+              advice = ars_advice or "Cuisson recommandée"
+              all_reasons = toleree_reasons
           else:
               level = "ok"
+              advice = ""
               all_reasons = []
 
           label = " · ".join(all_reasons)[:94]
 
           payload = {
               "level": level,
+              "advice": advice,
               "label": label,
               "reasons": all_reasons,
+              "quality": ars_quality,
+              "ecoli": ecoli_val,
               "site": site,
               "date": sample_date,
+              "pdf_url": ars_pdf_url,
               "sources_checked": [
-                  "ARS Pays de la Loire",
+                  "ARS Pays de la Loire (carte + fiche PDF)",
                   "Préfecture 44 (DIRM/REPHYTOX/REMI/Norovirus)"
               ],
               "updated_utc": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),

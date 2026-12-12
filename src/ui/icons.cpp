@@ -35,29 +35,38 @@ void drawMoonPhaseIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, float 
 
 static void drawCloudShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t s,
                            uint8_t fillColor, uint8_t outlineColor) {
-    const int16_t r1 = s * 22 / 100;
-    const int16_t r2 = s * 28 / 100;
-    const int16_t r3 = s * 20 / 100;
-    const int16_t baseY = cy + s * 14 / 100;
+    const int16_t rL    = max<int16_t>(3, s * 21 / 100);
+    const int16_t rM    = max<int16_t>(4, s * 27 / 100);
+    const int16_t rR    = max<int16_t>(3, s * 19 / 100);
+    const int16_t baseY = cy + s * 19 / 100;
+
+    const int16_t xL = cx - s * 21 / 100;
+    const int16_t yL = baseY - rL;
+    const int16_t xM = cx + s * 2 / 100;
+    const int16_t yM = baseY - rM * 125 / 100;
+    const int16_t xR = cx + s * 23 / 100;
+    const int16_t yR = baseY - rR;
+    const int16_t pad = (s >= 28) ? 2 : 1;
 
     // Outline pass
-    c.fillCircle(cx - s * 20 / 100, baseY - r1 / 2, r1 + 1, outlineColor);
-    c.fillCircle(cx,                baseY - r2 * 70 / 100, r2 + 1, outlineColor);
-    c.fillCircle(cx + s * 22 / 100, baseY - r3 / 2, r3 + 1, outlineColor);
-    c.fillRect(cx - s * 22 / 100, baseY - r1 / 2, s * 44 / 100, r1 + 2, outlineColor);
+    c.fillCircle(xL, yL, rL + pad, outlineColor);
+    c.fillCircle(xM, yM, rM + pad, outlineColor);
+    c.fillCircle(xR, yR, rR + pad, outlineColor);
+    c.fillRect(xL, baseY - rL, xR - xL + 1, rL + pad + 1, outlineColor);
 
-    // Fill pass
-    c.fillCircle(cx - s * 20 / 100, baseY - r1 / 2, r1 - 1, fillColor);
-    c.fillCircle(cx,                baseY - r2 * 70 / 100, r2 - 1, fillColor);
-    c.fillCircle(cx + s * 22 / 100, baseY - r3 / 2, r3 - 1, fillColor);
-    c.fillRect(cx - s * 21 / 100, baseY - r1 / 2 + 1, s * 42 / 100, r1 - 1, fillColor);
+    // Interior fill pass (flat bottom)
+    c.fillCircle(xL, yL, rL, fillColor);
+    c.fillCircle(xM, yM, rM, fillColor);
+    c.fillCircle(xR, yR, rR, fillColor);
+    c.fillRect(xL, baseY - rL, xR - xL + 1, rL, fillColor);
+    c.drawFastHLine(xL - 1, baseY, xR - xL + 3, outlineColor);
+    if (s >= 28) {
+        c.drawFastHLine(xL - 1, baseY + 1, xR - xL + 3, outlineColor);
+    }
 }
 
 static void drawSunShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r) {
-    c.fillCircle(cx, cy, r, G_BLACK);
-    if (r >= 4) {
-        c.fillCircle(cx, cy, r - 2, G_LIGHT_GRAY);
-    }
+    c.fillCircle(cx, cy, r, G_LIGHT_GRAY);
     c.drawCircle(cx, cy, r, G_BLACK);
 
     const int16_t rIn  = r + max<int16_t>(2, r / 3);
@@ -81,7 +90,7 @@ void drawWeatherIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, uint8
     }
 
     if (wmoCode == 1 || wmoCode == 2) {
-        drawSunShape(c, cx - size * 14 / 100, cy - size * 14 / 100, max<int16_t>(3, sunR - 1));
+        drawSunShape(c, cx - size * 14 / 100, cy - size * 16 / 100, max<int16_t>(3, sunR - 1));
         drawCloudShape(c, cx + size * 6 / 100, cy + size * 4 / 100, size * 86 / 100,
                        G_WHITE, G_BLACK);
         return;
@@ -102,7 +111,7 @@ void drawWeatherIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, uint8
         return;
     }
 
-    drawCloudShape(c, cx, cy - size * 12 / 100, size * 90 / 100, G_LIGHT_GRAY, G_BLACK);
+    drawCloudShape(c, cx, cy - size * 14 / 100, size * 90 / 100, G_LIGHT_GRAY, G_BLACK);
 
     if (wmoCode >= 95) {
         const int16_t bx = cx;
@@ -120,13 +129,13 @@ void drawWeatherIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, uint8
         }
     } else {
         const int drops = (wmoCode == 65 || wmoCode == 82) ? 4 : 3;
-        const int16_t span = size * 40 / 100;
-        const int16_t dLen = max<int16_t>(3, size * 16 / 100);
+        const int16_t span = size * 42 / 100;
+        const int16_t dLen = max<int16_t>(3, size * 18 / 100);
         for (int i = 0; i < drops; ++i) {
             const int16_t rx = cx - span / 2 + (i * span) / max(1, drops - 1);
-            const int16_t ry = cy + size * 16 / 100 + ((i & 1) ? 2 : 0);
+            const int16_t ry = cy + size * 14 / 100 + ((i & 1) ? 2 : 0);
             c.drawLine(rx, ry, rx - 2, ry + dLen, G_BLACK);
-            if (size >= 28) c.drawLine(rx + 1, ry, rx - 1, ry + dLen, G_BLACK);
+            if (size >= 24) c.drawLine(rx + 1, ry, rx - 1, ry + dLen, G_BLACK);
         }
     }
 }

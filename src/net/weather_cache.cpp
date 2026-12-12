@@ -13,7 +13,7 @@
 #include <string.h>
 
 static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
-static constexpr uint16_t WEATHER_VERSION = 4;
+static constexpr uint16_t WEATHER_VERSION = 5;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -340,16 +340,22 @@ static bool fetchArsCoquesAlert(WeatherCache& next) {
         return false;
     }
 
-    const char* lvl = doc["level"] | "ok";
-    const char* lbl = doc["label"] | "";
+    const char* lvl = doc["level"]  | "ok";
+    const char* adv = doc["advice"] | "";
+    const char* lbl = doc["label"]  | "";
 
     if (strcmp(lvl, "closed") == 0) {
-        next.arsLevel = 2;
+        next.arsLevel = 3;
     } else if (strcmp(lvl, "warn") == 0) {
+        next.arsLevel = 2;
+    } else if (strcmp(lvl, "toleree") == 0) {
         next.arsLevel = 1;
     } else {
         next.arsLevel = 0;
     }
+
+    strncpy(next.arsAdvice, adv, sizeof(next.arsAdvice) - 1);
+    next.arsAdvice[sizeof(next.arsAdvice) - 1] = '\0';
 
     strncpy(next.arsDetail, lbl, sizeof(next.arsDetail) - 1);
     next.arsDetail[sizeof(next.arsDetail) - 1] = '\0';

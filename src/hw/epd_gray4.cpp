@@ -483,9 +483,10 @@ void drawAccentMark(Gray4Canvas& canvas, const GFXfont* font,
 
     const int16_t midX = gx + gw / 2;
     const bool large = (font && font->yAdvance >= 28);
-    const int16_t h = large ? 4 : 3;
-    const int16_t w = large ? 4 : 3;
-    const int16_t ay = gyTop - (large ? 3 : 2);
+    const bool small = (font && font->yAdvance <= 16);
+    const int16_t h = large ? 4 : (small ? 2 : 3);
+    const int16_t w = large ? 4 : (small ? 2 : 3);
+    const int16_t ay = gyTop - (large ? 3 : (small ? 1 : 2));
 
     switch (g.accent) {
         case ACC_ACUTE:

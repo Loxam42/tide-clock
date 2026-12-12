@@ -90,7 +90,7 @@ static bool isQuietHours(time_t nowUtc) {
 }
 
 static bool isCoquesSafeForChime(const DashboardState& dash) {
-    if (dash.weather.arsLevel >= 2) return false;
+    if (dash.weather.arsLevel >= 3) return false;
     const bool weatherFresh = dash.weather.valid &&
                               dash.weather.fetchedAtUtc > 0 &&
                               dash.nowUtc >= dash.weather.fetchedAtUtc &&

@@ -46,7 +46,8 @@ struct WeatherCache {
     bool         marineValid;
 
     // ARS Pays de la Loire & Préfecture 44 restrictions (updated daily via GitHub Action)
-    uint8_t      arsLevel;       // 0=OK/Silent, 1=Déconseillé, 2=Interdit/Fermé
+    uint8_t      arsLevel;       // 0=OK/Silent, 1=Tolérée, 2=Déconseillée, 3=Interdite/Fermée
+    char         arsAdvice[40];
     char         arsDetail[96];
     time_t       arsFetchedAtUtc;
 
