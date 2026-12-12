@@ -20,7 +20,7 @@ struct RtcTideCache {
     float              tomorrowSamples[TIDE_SAMPLES_PER_DAY];
 };
 
-static constexpr uint32_t TIDE_CACHE_MAGIC = 0x54494432; // "TID2"
+static constexpr uint32_t TIDE_CACHE_MAGIC = 0x54494433; // "TID3"
 RTC_DATA_ATTR static RtcTideCache s_rtcTideCache = {};
 
 static float interpolateSample(const float* samples, float localHour) {
@@ -70,19 +70,23 @@ static void populateDay(int y, int m, int d, int wday, double utcOffH,
     }
 }
 
-static bool hasRainDuringOuting(int dayIdx, float depH, float bmH,
-                                const WeatherCache* weather, bool weatherFresh) {
-    if (!weatherFresh || !weather || !weather->hourly7dValid) return false;
-    if (dayIdx < 0 || dayIdx >= 7) return false;
+static uint8_t outingMaxWmo(int dayIdx, float depH, float bmH,
+                            const WeatherCache* weather, bool weatherFresh) {
+    if (!weatherFresh || !weather || !weather->hourly7dValid) return 0;
+    if (dayIdx < 0 || dayIdx >= 7) return 0;
 
     const int hStart = constrain(static_cast<int>(floorf(depH)), 0, 23);
     const int hEnd   = constrain(static_cast<int>(ceilf(bmH + 0.5f)), hStart, 23);
+    uint8_t maxWmo   = 0;
     for (int h = hStart; h <= hEnd; ++h) {
-        if (isRainyWmo(weather->hourlyWmo7d[dayIdx][h])) {
-            return true;
-        }
+        const uint8_t code = weather->hourlyWmo7d[dayIdx][h];
+        if (code > maxWmo) maxWmo = code;
     }
-    return false;
+    return maxWmo;
+}
+
+static bool isLightDrizzleWmo(uint8_t code) {
+    return (code == 51 || code == 53 || code == 55 || code == 61 || code == 80);
 }
 
 static void evaluateCoquesWeek(TideSnapshot& snap, const WeatherCache* weather,
@@ -100,12 +104,18 @@ static void evaluateCoquesWeek(TideSnapshot& snap, const WeatherCache* weather,
     int goodCount = 0;
     Candidate fallbackPool[TIDE_DAYS_WINDOW];
     int fallbackCount = 0;
+    Candidate drizzlePool[TIDE_DAYS_WINDOW];
+    int drizzleCount = 0;
 
     for (int dIdx = 0; dIdx < TIDE_DAYS_WINDOW; ++dIdx) {
         const CompactTideDayMeta& d = snap.days[dIdx];
-        bool  foundDayBest = false;
-        float bestDayScore = -9999.0f;
-        CoquesSlot bestDaySlot = {};
+        bool  foundDayDry     = false;
+        float bestDryScore    = -9999.0f;
+        CoquesSlot bestDry    = {};
+
+        bool  foundDayDrizzle  = false;
+        float bestDrizzleScore = -9999.0f;
+        CoquesSlot bestDrizzle = {};
 
         for (int e = 0; e < d.numEvents; ++e) {
             const CompactTideEvent& ev = d.events[e];
@@ -122,86 +132,231 @@ static void evaluateCoquesWeek(TideSnapshot& snap, const WeatherCache* weather,
             if (depH < COQUES_LUNCH_END_H && bmH > COQUES_LUNCH_START_H) {
                 continue;
             }
-            // Exclude if rain is forecasted during the fishing outing
-            if (hasRainDuringOuting(dIdx, depH, bmH, weather, weatherFresh)) {
-                continue;
-            }
             // Require sufficient daylight to walk out and return safely
             if (depH < (d.sunriseLocalH - 0.15f) ||
                 (bmH + COQUES_RETURN_MARGIN_H) > d.sunsetLocalH) {
                 continue;
             }
 
+            const uint8_t maxWmo  = outingMaxWmo(dIdx, depH, bmH, weather, weatherFresh);
+            const bool    isRain  = isRainyWmo(maxWmo);
+            const bool    isLight = isLightDrizzleWmo(maxWmo);
+            if (isRain && !isLight) {
+                continue; // Heavy rain, storm, snow, etc. are always excluded
+            }
+
             const uint8_t coeff = (bmH < 12.0f)
                                       ? (d.amCoeff > 0 ? d.amCoeff : d.pmCoeff)
                                       : (d.pmCoeff > 0 ? d.pmCoeff : d.amCoeff);
 
-            // Score by coefficient + small daylight comfort bonus
             const float daylightMargin = min(depH - d.sunriseLocalH,
                                              d.sunsetLocalH - (bmH + COQUES_RETURN_MARGIN_H));
             const float sc = static_cast<float>(coeff) + min(daylightMargin, 2.0f) * 1.5f;
 
-            if (!foundDayBest || sc > bestDayScore) {
-                foundDayBest          = true;
-                bestDayScore          = sc;
-                bestDaySlot.dayIdx    = static_cast<uint8_t>(dIdx);
-                bestDaySlot.year      = d.year;
-                bestDaySlot.month     = d.month;
-                bestDaySlot.day       = d.day;
-                bestDaySlot.weekday   = d.weekday;
-                bestDaySlot.coeff     = coeff;
-                bestDaySlot.depHour   = depH;
-                bestDaySlot.bmHour    = bmH;
-                bestDaySlot.bmHeightM = ev.heightM;
-                bestDaySlot.isBest    = false;
+            CoquesSlot cand      = {};
+            cand.dayIdx          = static_cast<uint8_t>(dIdx);
+            cand.year            = d.year;
+            cand.month           = d.month;
+            cand.day             = d.day;
+            cand.weekday         = d.weekday;
+            cand.coeff           = coeff;
+            cand.depHour         = depH;
+            cand.bmHour          = bmH;
+            cand.bmHeightM       = ev.heightM;
+            cand.isBest          = false;
+            cand.lightRainFallback = isRain;
+            cand.weatherWmo      = maxWmo;
+
+            if (!isRain) {
+                if (!foundDayDry || sc > bestDryScore) {
+                    foundDayDry  = true;
+                    bestDryScore = sc;
+                    bestDry      = cand;
+                }
+            } else {
+                if (!foundDayDrizzle || sc > bestDrizzleScore) {
+                    foundDayDrizzle  = true;
+                    bestDrizzleScore = sc;
+                    bestDrizzle      = cand;
+                }
             }
         }
 
-        if (foundDayBest) {
-            if (bestDaySlot.coeff >= COQUES_MIN_GOOD_COEFF) {
-                goodPool[goodCount++] = { bestDaySlot, bestDayScore };
+        if (foundDayDry) {
+            if (bestDry.coeff >= COQUES_MIN_GOOD_COEFF) {
+                goodPool[goodCount++] = { bestDry, bestDryScore };
             } else {
-                fallbackPool[fallbackCount++] = { bestDaySlot, bestDayScore };
+                fallbackPool[fallbackCount++] = { bestDry, bestDryScore };
+            }
+        } else if (foundDayDrizzle) {
+            drizzlePool[drizzleCount++] = { bestDrizzle, bestDrizzleScore - 100.0f };
+        }
+    }
+
+    // Build final list targeting AT LEAST 2 slots (capped at COQUES_MAX_SLOTS = 3).
+    // Priority: dry goodPool (>=65) -> dry fallbackPool (<65) -> drizzlePool (light rain backup).
+    Candidate picked[COQUES_MAX_SLOTS];
+    int pickedCount = 0;
+
+    auto pickTopIndices = [&](Candidate* pool, int poolLen, int maxToAdd) {
+        bool used[TIDE_DAYS_WINDOW] = {};
+        for (int n = 0; n < maxToAdd && pickedCount < COQUES_MAX_SLOTS; ++n) {
+            int bestI = -1;
+            float bestS = -99999.0f;
+            for (int i = 0; i < poolLen; ++i) {
+                if (!used[i] && pool[i].score > bestS) {
+                    bestS = pool[i].score;
+                    bestI = i;
+                }
+            }
+            if (bestI < 0) break;
+            used[bestI] = true;
+            picked[pickedCount++] = pool[bestI];
+        }
+    };
+
+    plan.hasHighCoeff = (goodCount > 0);
+    if (goodCount > 0) {
+        pickTopIndices(goodPool, goodCount, min(goodCount, COQUES_MAX_SLOTS));
+    }
+    if (pickedCount < 2 && fallbackCount > 0) {
+        const int need = (goodCount == 0) ? min(fallbackCount, COQUES_MAX_SLOTS) : (2 - pickedCount);
+        pickTopIndices(fallbackPool, fallbackCount, need);
+    }
+    if (pickedCount < 2 && drizzleCount > 0) {
+        const int need = 2 - pickedCount;
+        pickTopIndices(drizzlePool, drizzleCount, need);
+    }
+
+    // Sort chosen slots chronologically by dayIdx ascending
+    for (int i = 0; i < pickedCount; ++i) {
+        for (int j = i + 1; j < pickedCount; ++j) {
+            if (picked[j].slot.dayIdx < picked[i].slot.dayIdx) {
+                const Candidate tmp = picked[i];
+                picked[i] = picked[j];
+                picked[j] = tmp;
             }
         }
     }
 
-    const Candidate* chosenPool = (goodCount > 0) ? goodPool : fallbackPool;
-    const int chosenCount = (goodCount > 0) ? goodCount : fallbackCount;
-    plan.hasHighCoeff = (goodCount > 0);
-
-    // Keep chronological order (already iterating dIdx = 0..6), cap at COQUES_MAX_SLOTS
-    const int outCount = min(chosenCount, COQUES_MAX_SLOTS);
-    float topScore = -9999.0f;
-    int8_t topIdx = -1;
-
-    for (int i = 0; i < outCount; ++i) {
-        plan.slots[i] = chosenPool[i].slot;
-        if (chosenPool[i].score > topScore) {
-            topScore = chosenPool[i].score;
+    float topScore = -99999.0f;
+    int8_t topIdx  = -1;
+    for (int i = 0; i < pickedCount; ++i) {
+        plan.slots[i] = picked[i].slot;
+        if (picked[i].score > topScore) {
+            topScore = picked[i].score;
             topIdx   = static_cast<int8_t>(i);
         }
     }
 
-    // If a higher-coeff slot was on day 5 or 6 beyond COQUES_MAX_SLOTS, include it too?
-    // Check remaining days (if chosenCount > COQUES_MAX_SLOTS) so best of week is never missed.
-    for (int i = outCount; i < chosenCount; ++i) {
-        if (chosenPool[i].score > topScore && outCount > 0) {
-            topScore = chosenPool[i].score;
-            plan.slots[outCount - 1] = chosenPool[i].slot;
-            topIdx = static_cast<int8_t>(outCount - 1);
-        }
-    }
-
-    plan.count     = static_cast<uint8_t>(outCount);
+    plan.count     = static_cast<uint8_t>(pickedCount);
     plan.bestIndex = topIdx;
     if (topIdx >= 0) {
         plan.slots[topIdx].isBest = true;
-        if (plan.slots[topIdx].dayIdx == 0) {
+        if (plan.slots[topIdx].dayIdx == 0 && !plan.slots[topIdx].lightRainFallback) {
             plan.todayIsBest      = true;
             plan.todayBestDepHour = plan.slots[topIdx].depHour;
         }
     }
+}
+
+static void evaluatePortPouliguen(TideSnapshot& snap) {
+    PortAccessInfo& port = snap.portPouliguen;
+    port = {};
+
+    constexpr float thr = PORT_POULIGUEN_MIN_HEIGHT_M;
+    float todayExt[TIDE_SAMPLES_PER_DAY + 1];
+    for (int i = 0; i < TIDE_SAMPLES_PER_DAY; ++i) {
+        todayExt[i] = snap.todaySamples[i];
+    }
+    todayExt[TIDE_SAMPLES_PER_DAY] = snap.tomorrowSamples[0];
+
+    bool inWin = (todayExt[0] >= thr);
+    PortAccessWindow cur = {};
+    if (inWin) {
+        cur.openHour             = 0.0f;
+        cur.startsBeforeMidnight = true;
+    }
+
+    for (int i = 0; i < TIDE_SAMPLES_PER_DAY; ++i) {
+        const float h0 = todayExt[i];
+        const float h1 = todayExt[i + 1];
+        if (!inWin && h0 < thr && h1 >= thr) {
+            const float frac = (thr - h0) / fmaxf(0.0001f, h1 - h0);
+            cur = {};
+            cur.openHour = (static_cast<float>(i) + frac) * (24.0f / TIDE_SAMPLES_PER_DAY);
+            inWin = true;
+        } else if (inWin && h0 >= thr && h1 < thr) {
+            const float frac = (h0 - thr) / fmaxf(0.0001f, h0 - h1);
+            cur.closeHour = (static_cast<float>(i) + frac) * (24.0f / TIDE_SAMPLES_PER_DAY);
+            if (port.count < 3) {
+                port.windows[port.count++] = cur;
+            }
+            inWin = false;
+        }
+    }
+    if (inWin && port.count < 3) {
+        cur.closeHour         = 24.0f;
+        cur.endsAfterMidnight = true;
+        port.windows[port.count++] = cur;
+    }
+
+    port.openNow         = (snap.currentHeightM >= thr);
+    port.waterAboveSillM = fmaxf(0.0f, snap.currentHeightM - PORT_POULIGUEN_SILL_M);
+
+    // Find next state transition (closeHour if currently open, else next openHour)
+    bool foundNext = false;
+    if (port.openNow) {
+        for (int i = 0; i < port.count; ++i) {
+            const PortAccessWindow& w = port.windows[i];
+            if (snap.nowLocalHour >= w.openHour - 0.02f && snap.nowLocalHour <= w.closeHour + 0.02f) {
+                if (!w.endsAfterMidnight) {
+                    port.nextEventHour     = w.closeHour;
+                    port.nextEventTomorrow = false;
+                    foundNext = true;
+                }
+                break;
+            }
+        }
+        if (!foundNext) {
+            // Continues past midnight -> scan tomorrowSamples for closing crossing
+            for (int i = 0; i < TIDE_SAMPLES_PER_DAY - 1; ++i) {
+                const float h0 = snap.tomorrowSamples[i];
+                const float h1 = snap.tomorrowSamples[i + 1];
+                if (h0 >= thr && h1 < thr) {
+                    const float frac = (h0 - thr) / fmaxf(0.0001f, h0 - h1);
+                    port.nextEventHour     = (static_cast<float>(i) + frac) * (24.0f / TIDE_SAMPLES_PER_DAY);
+                    port.nextEventTomorrow = true;
+                    foundNext = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < port.count; ++i) {
+            if (port.windows[i].openHour > snap.nowLocalHour) {
+                port.nextEventHour     = port.windows[i].openHour;
+                port.nextEventTomorrow = false;
+                foundNext = true;
+                break;
+            }
+        }
+        if (!foundNext) {
+            for (int i = 0; i < TIDE_SAMPLES_PER_DAY - 1; ++i) {
+                const float h0 = snap.tomorrowSamples[i];
+                const float h1 = snap.tomorrowSamples[i + 1];
+                if (h0 < thr && h1 >= thr) {
+                    const float frac = (thr - h0) / fmaxf(0.0001f, h1 - h0);
+                    port.nextEventHour     = (static_cast<float>(i) + frac) * (24.0f / TIDE_SAMPLES_PER_DAY);
+                    port.nextEventTomorrow = true;
+                    foundNext = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    port.valid = true;
 }
 
 bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
@@ -297,6 +452,7 @@ bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
     out.maxHeightM = (maxH > -90.0f) ? maxH : 6.0f;
 
     evaluateCoquesWeek(out, weather, weatherFresh);
+    evaluatePortPouliguen(out);
     out.valid = true;
     return true;
 }

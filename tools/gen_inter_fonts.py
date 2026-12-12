@@ -17,12 +17,12 @@ OUT_HEADER = os.path.join(os.path.dirname(__file__), "..", "include", "fonts", "
 
 # (C identifier, pixel_size, optical_size, weight, y_advance, threshold)
 FONT_SPECS = [
-    ("InterRegular11px", 12, 14, 500, 15, 128),
-    ("InterBold12px",    12, 14, 700, 15, 122),
-    ("InterRegular13px", 13, 14, 500, 17, 128),
-    ("InterBold14px",    14, 14, 700, 18, 122),
-    ("InterBold16px",    16, 16, 700, 20, 122),
-    ("InterBold24px",    24, 24, 800, 30, 122),
+    ("InterRegular11px", 12, 14, 500, 15, 124),
+    ("InterBold12px",    13, 14, 700, 16, 120),
+    ("InterRegular13px", 14, 14, 500, 18, 124),
+    ("InterBold14px",    15, 14, 700, 19, 120),
+    ("InterBold16px",    17, 16, 700, 21, 120),
+    ("InterBold24px",    26, 24, 800, 32, 120),
 ]
 
 

@@ -6,8 +6,8 @@
 struct WeatherCache;
 
 static constexpr int TIDE_SAMPLES_PER_DAY = 96; // 15-min resolution
-static constexpr int TIDE_DAYS_WINDOW     = 7;  // [0]=Today .. [6]=Today+6
-static constexpr int COQUES_MAX_SLOTS     = 5;
+static constexpr int TIDE_DAYS_WINDOW     = 10; // [0]=Today .. [9]=Today+9
+static constexpr int COQUES_MAX_SLOTS     = 3;
 
 struct CompactTideEvent {
     float localHour; // 0.0 .. 24.0
@@ -29,16 +29,18 @@ struct CompactTideDayMeta {
 };
 
 struct CoquesSlot {
-    uint8_t dayIdx;     // 0=Today .. 6=J+6
+    uint8_t dayIdx;            // 0=Today .. 9=J+9
     int16_t year;
     uint8_t month;
     uint8_t day;
     uint8_t weekday;
     uint8_t coeff;
-    float   depHour;    // BM - 30 min
+    float   depHour;           // BM - 30 min
     float   bmHour;
     float   bmHeightM;
     bool    isBest;
+    bool    lightRainFallback; // True if selected only as last-resort drizzle backup
+    uint8_t weatherWmo;        // Peak forecast WMO code during outing (0 if unknown / J+7+)
 };
 
 struct CoquesPlan {
@@ -48,6 +50,23 @@ struct CoquesPlan {
     bool       hasHighCoeff;   // True if bestIndex has coeff >= COQUES_MIN_GOOD_COEFF
     bool       todayIsBest;    // True if the winning slot is Today
     float      todayBestDepHour;
+};
+
+struct PortAccessWindow {
+    float openHour;             // 0.0..24.0
+    float closeHour;            // 0.0..24.0
+    bool  startsBeforeMidnight; // true if already open at 00h00
+    bool  endsAfterMidnight;    // true if still open at 24h00
+};
+
+struct PortAccessInfo {
+    PortAccessWindow windows[3];
+    uint8_t          count;
+    bool             openNow;
+    float            waterAboveSillM;   // max(0, currentHeightM - 1.60m)
+    float            nextEventHour;     // Close hour if openNow, else next open hour
+    bool             nextEventTomorrow; // True if nextEventHour falls tomorrow
+    bool             valid;
 };
 
 struct TideSnapshot {
@@ -61,12 +80,13 @@ struct TideSnapshot {
     float              minHeightM; // Across Today for clean curve scaling
     float              maxHeightM;
     CoquesPlan         coques;
+    PortAccessInfo     portPouliguen;
     bool               valid;
 };
 
-// Computes (or restores from RTC Slow RAM cache) 7 days of tides starting Today
-// plus Today/Tomorrow 96-pt curves, and evaluates chronological Coques outings
-// (excluding lunch overlap 12h-14h and rainy hourly forecast windows).
+// Computes (or restores from RTC Slow RAM cache) 10 days of tides starting Today
+// plus Today/Tomorrow 96-pt curves, Port du Pouliguen boat access windows, and
+// evaluates chronological Coques outings (targeting at least 2 slots when possible).
 bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
                         bool weatherFresh, TideSnapshot& out);
 

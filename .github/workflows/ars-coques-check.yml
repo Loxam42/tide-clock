@@ -128,7 +128,6 @@ jobs:
           ars_advice = ""
           ars_quality = ""
           ars_pdf_url = ""
-          ecoli_val = None
           toleree_reasons = []
           warn_reasons = []
 
@@ -233,21 +232,20 @@ jobs:
                   candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
                   best = candidates[0]
                   ars_rank, _, site, short_site, sample_date, dt_tag, ars_quality, qual_norm, ars_pdf_url = best
-                  ecoli_val, pdf_advice = extract_pdf_details(ars_pdf_url)
-                  ec_part = f"{ecoli_val} E.coli" if ecoli_val is not None else "ARS"
-                  dt_part = f", {dt_tag}" if dt_tag else ""
+                  _, pdf_advice = extract_pdf_details(ars_pdf_url)
+                  src_tag = f"ARS {dt_tag}" if dt_tag else "ARS"
 
                   if ars_rank == 3:
                       ars_advice = "Ramassage interdit"
-                      msg = f"{short_site} : qualité {ars_quality.lower()} ({ec_part}{dt_part})"
+                      msg = f"{short_site} : qualité {ars_quality.lower()} ({src_tag})"
                       add_reason(closed_reasons, msg)
                   elif ars_rank == 2:
                       ars_advice = pdf_advice or "Cuisson indispensable"
-                      msg = f"{short_site} : qualité médiocre ({ec_part}{dt_part})"
+                      msg = f"{short_site} : qualité médiocre ({src_tag})"
                       add_reason(warn_reasons, msg)
                   elif ars_rank == 1:
                       ars_advice = pdf_advice or "Cuisson recommandée"
-                      msg = f"{short_site} : qualité moyenne ({ec_part}{dt_part})"
+                      msg = f"{short_site} : qualité moyenne ({src_tag})"
                       add_reason(toleree_reasons, msg)
           except Exception as exc:
               print(f"Warn reading Coquillages_3.js: {exc}")
@@ -352,7 +350,6 @@ jobs:
               "label": label,
               "reasons": all_reasons,
               "quality": ars_quality,
-              "ecoli": ecoli_val,
               "site": site,
               "date": sample_date,
               "pdf_url": ars_pdf_url,
