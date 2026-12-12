@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <driver/rtc_io.h>
@@ -88,14 +89,73 @@ static bool isQuietHours(time_t nowUtc) {
     return (h >= QUIET_HOURS_START && h < QUIET_HOURS_END);
 }
 
-static uint32_t secondsUntilNextHalfHour(time_t nowUtc) {
+static bool isCoquesSafeForChime(const DashboardState& dash) {
+    if (dash.weather.arsLevel >= 2) return false;
+    const bool weatherFresh = dash.weather.valid &&
+                              dash.weather.fetchedAtUtc > 0 &&
+                              dash.nowUtc >= dash.weather.fetchedAtUtc &&
+                              (dash.nowUtc - dash.weather.fetchedAtUtc) <= WEATHER_MAX_AGE_SEC;
+    if (weatherFresh) {
+        if (dash.weather.rainAlert48h) return false;
+        if (dash.weather.windGustKmh >= COQUES_WIND_GUST_ALERT_KMH) return false;
+        if (dash.weather.marineValid && dash.weather.waveHeightM >= COQUES_WAVE_ALERT_M) return false;
+    }
+    return true;
+}
+
+static uint32_t todayYmdKey(time_t nowUtc) {
+    struct tm tmLoc = {};
+    localtime_r(&nowUtc, &tmLoc);
+    return static_cast<uint32_t>((tmLoc.tm_year + 1900) * 10000 +
+                                 (tmLoc.tm_mon + 1) * 100 +
+                                 tmLoc.tm_mday);
+}
+
+static void maybePlayCoquesChime(time_t nowUtc, const DashboardState& dash) {
+    const CoquesPlan& plan = dash.tides.coques;
+    if (!dash.tides.valid || !plan.todayIsBest || !plan.hasHighCoeff) return;
+    if (!isCoquesSafeForChime(dash)) return;
+
+    const float depH = plan.todayBestDepHour;
+    if (depH < COQUES_CHIME_MIN_H || depH > COQUES_CHIME_MAX_H) return;
+
+    const float nowH = dash.tides.nowLocalHour;
+    if (nowH < (depH - 0.10f) || nowH > (depH + 0.35f)) return;
+
+    const uint32_t ymd = todayYmdKey(nowUtc);
+    Preferences prefs;
+    if (!prefs.begin("sys", false)) return;
+    const uint32_t lastYmd = prefs.getUInt("chime_ymd", 0);
+    if (lastYmd != ymd) {
+        Serial.println("[COQUES] Playing lively departure chime!");
+        playCoquesDepartureChime();
+        prefs.putUInt("chime_ymd", ymd);
+    }
+    prefs.end();
+}
+
+static uint32_t secondsUntilNextWake(time_t nowUtc, const DashboardState& dash) {
     struct tm tmLoc = {};
     localtime_r(&nowUtc, &tmLoc);
     const int secIntoSlot = (tmLoc.tm_min % 30) * 60 + tmLoc.tm_sec;
     int sleepSec = static_cast<int>(OFFLINE_REFRESH_INTERVAL_SEC) - secIntoSlot;
-    // Avoid ultra-short re-wakes right on the boundary
     if (sleepSec < 60) {
         sleepSec += static_cast<int>(OFFLINE_REFRESH_INTERVAL_SEC);
+    }
+
+    // Align wake exactly to today's winning Coques departure if within the upcoming slot
+    const CoquesPlan& plan = dash.tides.coques;
+    if (dash.tides.valid && plan.todayIsBest && plan.hasHighCoeff && isCoquesSafeForChime(dash)) {
+        const float depH = plan.todayBestDepHour;
+        if (depH >= COQUES_CHIME_MIN_H && depH <= COQUES_CHIME_MAX_H) {
+            const float nowH = static_cast<float>(tmLoc.tm_hour) +
+                               static_cast<float>(tmLoc.tm_min) / 60.0f +
+                               static_cast<float>(tmLoc.tm_sec) / 3600.0f;
+            const int secsToDep = static_cast<int>((depH - nowH) * 3600.0f);
+            if (secsToDep > 60 && secsToDep < sleepSec) {
+                sleepSec = secsToDep;
+            }
+        }
     }
     return static_cast<uint32_t>(sleepSec);
 }
@@ -223,8 +283,9 @@ void setup() {
         rtcLastSyncOk       = sr.wifiConnected && (sr.ntpSynced || sr.weatherUpdated);
         rtcLastOnlineSync   = time(nullptr);
         nowUtc              = rtcLastOnlineSync;
-        Serial.printf("[NET] wifi=%d ntp=%d meteo=%d\n",
-                      sr.wifiConnected, sr.ntpSynced, sr.weatherUpdated);
+        Serial.printf("[NET] wifi=%d ntp=%d meteo=%d marine=%d ars=%d\n",
+                      sr.wifiConnected, sr.ntpSynced, sr.weatherUpdated,
+                      sr.marineUpdated, sr.arsUpdated);
 
         if (sr.wifiConnected && shouldCheckOta) {
             rtcLastOtaCheck = nowUtc;
@@ -247,6 +308,14 @@ void setup() {
     computeOrLoadTides(nowUtc, dash.tides);
     computeAstronomy(nowUtc, dash.astro);
 
+    if (dash.tides.valid && dash.tides.coques.bestIndex >= 0) {
+        const CoquesSlot& best = dash.tides.coques.slots[dash.tides.coques.bestIndex];
+        char depStr[8];
+        formatFrenchHour(best.depHour, depStr, sizeof(depStr));
+        Serial.printf("[COQUES] Slots=%u | Best: %02d/%02d Dep=%s C.%u\n",
+                      dash.tides.coques.count, best.day, best.month, depStr, best.coeff);
+    }
+
     // 8. Render & refresh E-Ink display, then put panel to sleep
     if (epdReady) {
         ++rtcRefreshCount;
@@ -258,8 +327,11 @@ void setup() {
         otaConfirmRunningFirmware();
     }
 
-    // 9. Enter ultra-low-power deep sleep until next :00 / :30 boundary
-    enterDeepSleep(secondsUntilNextHalfHour(time(nullptr)));
+    // 9. Play lively departure chime if today is the winning Coques departure window
+    maybePlayCoquesChime(nowUtc, dash);
+
+    // 10. Enter ultra-low-power deep sleep until next :00/:30 (or exact Coques departure)
+    enterDeepSleep(secondsUntilNextWake(time(nullptr), dash));
 }
 
 void loop() {

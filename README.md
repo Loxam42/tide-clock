@@ -5,10 +5,10 @@ Horloge de marées, astronomie et météo conçue pour fonctionner **100 % hors-
 ---
 
 ## Architecture & Philosophie
-- **Cœur 100 % hors-ligne :** Les marées (pleines/basses mers, hauteurs d'eau, courbe sur 72 h, coefficients français 20–120 via `perpective2410/Tides`), les heures de lever/coucher du soleil (`SolarCalculator`), la phase lunaire et le climat intérieur (`SHT40`) sont calculés localement sur l'ESP32-S3 à partir de l'horloge matérielle `PCF8563` (avec pile CR1220 de sauvegarde) et de la règle POSIX `CET-1CEST,M3.5.0,M10.5.0/3` (changement d'heure automatique hiver/été).
+- **Cœur 100 % hors-ligne :** Les marées (pleines/basses mers, hauteurs d'eau, courbe du jour, coefficients français 20–120 via `perpective2410/Tides`), les heures de lever/coucher du soleil (`SolarCalculator`), la température intérieure (`SHT40`) et la sélection des meilleurs créneaux de **pêche aux coques** (départ `BM - 30 min`, hors `12h–14h`, plein jour) sont calculés localement sur l'ESP32-S3 à partir de l'horloge matérielle `PCF8563` (`CET-1CEST,M3.5.0,M10.5.0/3`).
 - **Station SHOM locale :** Utilise les harmoniques de **Le Pouliguen** (extrémité ouest de la baie de La Baule) avec décalage au Zéro Hydrographique SHOM (`+3.31 m`), tout en compilant également **Pornichet** et **Saint-Nazaire** dans `include/StationConfig.h`.
-- **Dégradation gracieuse du Wi-Fi :** Toutes les 3 heures (hors plage nocturne `23h00–06h00`), l'horloge tente une brève synchronisation NTP → `PCF8563` + prévisions **Open-Meteo** (sans clé API). Si le Wi-Fi est coupé ou absent, l'affichage bascule proprement sur le cache NVS (`Météo : il y a Xh`) ou remplace le panneau météo par le tableau complet des horaires de marées dès que les données ont plus de 24 h.
-- **Autonomie multi-mois :** Deep sleep entre chaque mise à jour (réveil toutes les 30 min aligné sur `:00` / `:30`), coupure matérielle du pont diviseur batterie (`GPIO21`) après mesure, radios éteintes par défaut.
+- **Dégradation gracieuse du Wi-Fi (toutes les 6 h en journée) :** Entre `06h00` et `22h59`, l'horloge tente une brève synchronisation NTP → `PCF8563`, prévisions météo horaires & pluie 48 h (**Open-Meteo**), température de l'eau & houle (**Open-Meteo Marine**), et statut sanitaire ARS (`ars-data/coques_alert.json`). En cas d'absence de Wi-Fi, le graphique bascule proprement sur la tendance des coefficients à venir.
+- **Autonomie multi-mois & signal sonore :** Deep sleep entre chaque mise à jour (réveil toutes les 30 min aligné sur `:00` / `:30`, plus un réveil calé sur le départ du meilleur créneau coques de la semaine pour jouer une mélodie joyeuse sur le buzzer `GPIO45`).
 
 ---
 

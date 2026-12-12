@@ -55,78 +55,78 @@ static void drawCloudShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t s,
 
 static void drawSunShape(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r) {
     c.fillCircle(cx, cy, r, G_BLACK);
-    c.fillCircle(cx, cy, max(1, r - 2), G_LIGHT_GRAY);
+    if (r >= 4) {
+        c.fillCircle(cx, cy, r - 2, G_LIGHT_GRAY);
+    }
     c.drawCircle(cx, cy, r, G_BLACK);
 
+    const int16_t rIn  = r + max<int16_t>(2, r / 3);
+    const int16_t rOut = rIn + max<int16_t>(2, r / 2);
     for (int i = 0; i < 8; ++i) {
         const float a = static_cast<float>(i) * static_cast<float>(M_PI) / 4.0f;
-        const int16_t x0 = cx + static_cast<int16_t>(cosf(a) * (r + 3));
-        const int16_t y0 = cy + static_cast<int16_t>(sinf(a) * (r + 3));
-        const int16_t x1 = cx + static_cast<int16_t>(cosf(a) * (r + 7));
-        const int16_t y1 = cy + static_cast<int16_t>(sinf(a) * (r + 7));
+        const int16_t x0 = cx + static_cast<int16_t>(roundf(cosf(a) * rIn));
+        const int16_t y0 = cy + static_cast<int16_t>(roundf(sinf(a) * rIn));
+        const int16_t x1 = cx + static_cast<int16_t>(roundf(cosf(a) * rOut));
+        const int16_t y1 = cy + static_cast<int16_t>(roundf(sinf(a) * rOut));
         c.drawLine(x0, y0, x1, y1, G_BLACK);
     }
 }
 
 void drawWeatherIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t size, uint8_t wmoCode) {
-    const int16_t sunR = size * 20 / 100;
+    const int16_t sunR = max<int16_t>(3, size * 20 / 100);
 
     if (wmoCode == 0) {
-        // Clear sky
-        drawSunShape(c, cx, cy, sunR + 2);
+        drawSunShape(c, cx, cy, sunR + (size >= 30 ? 2 : 0));
         return;
     }
 
     if (wmoCode == 1 || wmoCode == 2) {
-        // Partly cloudy: sun behind smaller cloud
-        drawSunShape(c, cx - size * 14 / 100, cy - size * 14 / 100, max(4, sunR - 1));
+        drawSunShape(c, cx - size * 14 / 100, cy - size * 14 / 100, max<int16_t>(3, sunR - 1));
         drawCloudShape(c, cx + size * 6 / 100, cy + size * 4 / 100, size * 86 / 100,
                        G_WHITE, G_BLACK);
         return;
     }
 
     if (wmoCode == 3) {
-        // Overcast
         drawCloudShape(c, cx, cy, size, G_LIGHT_GRAY, G_BLACK);
         return;
     }
 
     if (wmoCode == 45 || wmoCode == 48) {
-        // Fog
         drawCloudShape(c, cx, cy - size * 10 / 100, size * 82 / 100, G_LIGHT_GRAY, G_DARK_GRAY);
+        const int16_t step = max<int16_t>(3, size * 10 / 100);
         for (int i = 0; i < 3; ++i) {
-            const int16_t fy = cy + size * 16 / 100 + i * 5;
+            const int16_t fy = cy + size * 16 / 100 + i * step;
             c.drawFastHLine(cx - size * 28 / 100, fy, size * 56 / 100, G_BLACK);
         }
         return;
     }
 
-    // Rain / Drizzle / Showers / Snow / Storm
     drawCloudShape(c, cx, cy - size * 12 / 100, size * 90 / 100, G_LIGHT_GRAY, G_BLACK);
 
     if (wmoCode >= 95) {
-        // Thunderstorm lightning bolt
         const int16_t bx = cx;
         const int16_t by = cy + size * 10 / 100;
-        c.fillTriangle(bx + 2, by, bx - 6, by + 10, bx + 1, by + 10, G_BLACK);
-        c.fillTriangle(bx - 1, by + 8, bx + 6, by + 8, bx - 3, by + 20, G_BLACK);
+        const int16_t lh = max<int16_t>(5, size * 20 / 100);
+        c.fillTriangle(bx + 2, by, bx - lh / 2, by + lh / 2, bx + 1, by + lh / 2, G_BLACK);
+        c.fillTriangle(bx - 1, by + lh / 2 - 1, bx + lh / 2, by + lh / 2 - 1, bx - 2, by + lh, G_BLACK);
     } else if (wmoCode == 71 || wmoCode == 73 || wmoCode == 75 || wmoCode == 77 ||
                wmoCode == 85 || wmoCode == 86) {
-        // Snowflakes
+        const int16_t fr = (size >= 28) ? 2 : 1;
         for (int i = -1; i <= 1; ++i) {
             const int16_t sx = cx + i * (size * 18 / 100);
-            const int16_t sy = cy + size * 24 / 100 + ((i == 0) ? 4 : 0);
-            c.fillCircle(sx, sy, 2, G_BLACK);
+            const int16_t sy = cy + size * 24 / 100 + ((i == 0) ? 2 : 0);
+            c.fillCircle(sx, sy, fr, G_BLACK);
         }
     } else {
-        // Raindrops
         const int drops = (wmoCode == 65 || wmoCode == 82) ? 4 : 3;
         const int16_t span = size * 40 / 100;
+        const int16_t dLen = max<int16_t>(3, size * 16 / 100);
         for (int i = 0; i < drops; ++i) {
             const int16_t rx = cx - span / 2 + (i * span) / max(1, drops - 1);
-            const int16_t ry = cy + size * 16 / 100 + ((i & 1) ? 4 : 0);
-            c.drawLine(rx, ry, rx - 3, ry + 8, G_BLACK);
-            c.drawLine(rx + 1, ry, rx - 2, ry + 8, G_BLACK);
+            const int16_t ry = cy + size * 16 / 100 + ((i & 1) ? 2 : 0);
+            c.drawLine(rx, ry, rx - 2, ry + dLen, G_BLACK);
+            if (size >= 28) c.drawLine(rx + 1, ry, rx - 1, ry + dLen, G_BLACK);
         }
     }
 }

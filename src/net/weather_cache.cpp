@@ -9,10 +9,11 @@
 #include <WiFiClientSecure.h>
 #include <esp_task_wdt.h>
 #include <esp_wifi.h>
+#include <math.h>
 #include <string.h>
 
-static constexpr uint32_t WEATHER_MAGIC   = 0x4C425731; // "LBW1"
-static constexpr uint16_t WEATHER_VERSION = 1;
+static constexpr uint32_t WEATHER_MAGIC   = 0x4C425732; // "LBW2"
+static constexpr uint16_t WEATHER_VERSION = 2;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -56,7 +57,6 @@ bool hasStoredWifiCredentials() {
         if (ok) return true;
     }
 
-    // Fallback check against ESP32 Wi-Fi NVS flash config
     WiFi.mode(WIFI_STA);
     wifi_config_t conf = {};
     const bool hasSsid = (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK &&
@@ -81,7 +81,6 @@ static bool syncNtpToRtc() {
     while (millis() - start < NTP_SYNC_TIMEOUT_MS) {
         esp_task_wdt_reset();
         now = time(nullptr);
-        // Valid epoch after ~Nov 2023
         if (now > 1700000000) {
             return rtcWriteUtcEpoch(now);
         }
@@ -90,21 +89,20 @@ static bool syncNtpToRtc() {
     return false;
 }
 
-static bool fetchOpenMeteo(WeatherCache& cache) {
-    char url[384];
+static bool fetchOpenMeteoWeather(WeatherCache& next) {
+    char url[420];
     snprintf(
         url, sizeof(url),
         "https://api.open-meteo.com/v1/forecast"
         "?latitude=%.3f&longitude=%.3f"
-        "&current=temperature_2m,apparent_temperature,relative_humidity_2m,"
-        "weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
-        "precipitation_probability_max,wind_speed_10m_max"
-        "&forecast_days=4&timezone=Europe%%2FParis",
+        "&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
+        "&hourly=temperature_2m,weather_code"
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum"
+        "&past_days=2&forecast_days=4&timezone=Europe%%2FParis",
         LA_BAULE_LAT, LA_BAULE_LON);
 
     WiFiClientSecure client;
-    client.setInsecure(); // Prevents multi-year CA rotation lockouts on unattended clock
+    client.setInsecure();
     client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
 
     HTTPClient http;
@@ -112,9 +110,7 @@ static bool fetchOpenMeteo(WeatherCache& cache) {
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
 
-    if (!http.begin(client, url)) {
-        return false;
-    }
+    if (!http.begin(client, url)) return false;
 
     esp_task_wdt_reset();
     const int code = http.GET();
@@ -123,70 +119,164 @@ static bool fetchOpenMeteo(WeatherCache& cache) {
         return false;
     }
 
-    // Filter only fields we render to keep JSON memory tiny
     JsonDocument filter;
-    filter["current"]["temperature_2m"]        = true;
-    filter["current"]["apparent_temperature"]  = true;
-    filter["current"]["relative_humidity_2m"]  = true;
-    filter["current"]["weather_code"]          = true;
-    filter["current"]["wind_speed_10m"]        = true;
-    filter["current"]["wind_gusts_10m"]        = true;
-    filter["current"]["wind_direction_10m"]    = true;
-    filter["daily"]["time"]                    = true;
-    filter["daily"]["weather_code"]            = true;
-    filter["daily"]["temperature_2m_max"]      = true;
-    filter["daily"]["temperature_2m_min"]      = true;
+    filter["current"]["temperature_2m"]     = true;
+    filter["current"]["weather_code"]       = true;
+    filter["current"]["wind_speed_10m"]     = true;
+    filter["current"]["wind_gusts_10m"]     = true;
+    filter["current"]["wind_direction_10m"] = true;
+    filter["hourly"]["temperature_2m"]      = true;
+    filter["hourly"]["weather_code"]        = true;
+    filter["daily"]["time"]                 = true;
+    filter["daily"]["weather_code"]         = true;
+    filter["daily"]["temperature_2m_max"]   = true;
+    filter["daily"]["temperature_2m_min"]   = true;
     filter["daily"]["precipitation_probability_max"] = true;
-    filter["daily"]["wind_speed_10m_max"]      = true;
+    filter["daily"]["precipitation_sum"]    = true;
 
     JsonDocument doc;
     const DeserializationError err = deserializeJson(
         doc, http.getStream(), DeserializationOption::Filter(filter));
     http.end();
+    if (err) return false;
 
-    if (err) {
-        return false;
+    JsonObjectConst cur    = doc["current"];
+    JsonObjectConst hourly = doc["hourly"];
+    JsonObjectConst daily  = doc["daily"];
+    if (cur.isNull() || daily.isNull()) return false;
+
+    next.valid        = true;
+    next.fetchedAtUtc = time(nullptr);
+    next.tempC        = cur["temperature_2m"] | 0.0f;
+    next.wmoCode      = static_cast<uint8_t>(cur["weather_code"] | 0);
+    next.windKmh      = cur["wind_speed_10m"] | 0.0f;
+    next.windGustKmh  = cur["wind_gusts_10m"] | next.windKmh;
+    next.windDirDeg   = static_cast<int16_t>(cur["wind_direction_10m"] | 0);
+
+    // Hourly array has 2 past days (48h) + 4 forecast days (96h): Today 00h..23h is indices [48..71]
+    JsonArrayConst hTemp = hourly["temperature_2m"];
+    JsonArrayConst hCode = hourly["weather_code"];
+    if (!hTemp.isNull() && !hCode.isNull() && hTemp.size() >= 72 && hCode.size() >= 72) {
+        for (int h = 0; h < 24; ++h) {
+            const float t = hTemp[48 + h] | 0.0f;
+            next.hourlyTempC[h] = static_cast<int8_t>(constrain(static_cast<int>(roundf(t)), -50, 60));
+            next.hourlyWmo[h]   = static_cast<uint8_t>(hCode[48 + h] | 0);
+        }
+        next.hourlyValid = true;
     }
 
-    JsonObjectConst cur = doc["current"];
-    JsonObjectConst daily = doc["daily"];
-    if (cur.isNull() || daily.isNull()) {
-        return false;
-    }
-
-    WeatherCache next = {};
-    next.magic         = WEATHER_MAGIC;
-    next.version       = WEATHER_VERSION;
-    next.valid         = true;
-    next.fetchedAtUtc  = time(nullptr);
-    next.tempC         = cur["temperature_2m"] | 0.0f;
-    next.apparentTempC = cur["apparent_temperature"] | next.tempC;
-    next.humidityPct   = static_cast<uint8_t>(cur["relative_humidity_2m"] | 0);
-    next.wmoCode       = static_cast<uint8_t>(cur["weather_code"] | 0);
-    next.windKmh       = cur["wind_speed_10m"] | 0.0f;
-    next.windGustKmh   = cur["wind_gusts_10m"] | next.windKmh;
-    next.windDirDeg    = static_cast<int16_t>(cur["wind_direction_10m"] | 0);
-
+    // Daily array has past_days=2 ([0],[1]) then Today ([2])..J+3 ([5])
     JsonArrayConst times = daily["time"];
     JsonArrayConst codes = daily["weather_code"];
     JsonArrayConst tMax  = daily["temperature_2m_max"];
     JsonArrayConst tMin  = daily["temperature_2m_min"];
     JsonArrayConst pProb = daily["precipitation_probability_max"];
-    JsonArrayConst wMax  = daily["wind_speed_10m_max"];
+    JsonArrayConst pSum  = daily["precipitation_sum"];
 
-    for (int i = 0; i < WEATHER_FORECAST_DAYS; ++i) {
-        const char* iso = times[i] | "";
-        strncpy(next.days[i].dateIso, iso, sizeof(next.days[i].dateIso) - 1);
-        next.days[i].dateIso[sizeof(next.days[i].dateIso) - 1] = '\0';
-        next.days[i].wmoCode       = static_cast<uint8_t>(codes[i] | 0);
-        next.days[i].tempMaxC      = tMax[i] | 0.0f;
-        next.days[i].tempMinC      = tMin[i] | 0.0f;
-        next.days[i].precipProbPct = static_cast<uint8_t>(pProb[i] | 0);
-        next.days[i].windMaxKmh    = wMax[i] | 0.0f;
+    const int dailyBase = (times.size() >= 6) ? 2 : 0;
+    if (times.size() >= 6 && pSum.size() >= 2) {
+        const float r0 = pSum[0] | 0.0f;
+        const float r1 = pSum[1] | 0.0f;
+        next.rainPast48hMm = r0 + r1;
+        next.rainAlert48h  = (next.rainPast48hMm >= COQUES_RAIN_48H_ALERT_MM);
     }
 
-    cache = next;
-    saveWeatherCache(cache);
+    for (int i = 0; i < WEATHER_FORECAST_DAYS; ++i) {
+        const size_t idx = static_cast<size_t>(dailyBase + i);
+        if (idx >= times.size()) break;
+        const char* iso = times[idx] | "";
+        strncpy(next.days[i].dateIso, iso, sizeof(next.days[i].dateIso) - 1);
+        next.days[i].dateIso[sizeof(next.days[i].dateIso) - 1] = '\0';
+        next.days[i].wmoCode       = static_cast<uint8_t>(codes[idx] | 0);
+        next.days[i].tempMaxC      = tMax[idx] | 0.0f;
+        next.days[i].tempMinC      = tMin[idx] | 0.0f;
+        next.days[i].precipProbPct = static_cast<uint8_t>(pProb[idx] | 0);
+    }
+    return true;
+}
+
+static bool fetchOpenMeteoMarine(WeatherCache& next) {
+    char url[220];
+    snprintf(
+        url, sizeof(url),
+        "https://marine-api.open-meteo.com/v1/marine"
+        "?latitude=%.3f&longitude=%.3f"
+        "&current=sea_surface_temperature,wave_height",
+        LA_BAULE_LAT, LA_BAULE_LON);
+
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
+
+    HTTPClient http;
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+
+    if (!http.begin(client, url)) return false;
+
+    esp_task_wdt_reset();
+    const int code = http.GET();
+    if (code != HTTP_CODE_OK) {
+        http.end();
+        return false;
+    }
+
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, http.getStream());
+    http.end();
+    if (err) return false;
+
+    JsonObjectConst cur = doc["current"];
+    if (cur.isNull()) return false;
+
+    if (!cur["sea_surface_temperature"].isNull()) {
+        next.seaTempC    = cur["sea_surface_temperature"] | 12.0f;
+        next.waveHeightM = cur["wave_height"] | 0.0f;
+        next.marineValid = true;
+        return true;
+    }
+    return false;
+}
+
+static bool fetchArsCoquesAlert(WeatherCache& next) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(HTTP_TIMEOUT_MS / 1000 + 1);
+
+    HTTPClient http;
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+
+    if (!http.begin(client, ARS_ALERT_URL)) return false;
+
+    esp_task_wdt_reset();
+    const int code = http.GET();
+    if (code != HTTP_CODE_OK) {
+        http.end();
+        return false;
+    }
+
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, http.getStream());
+    http.end();
+    if (err) return false;
+
+    const char* lvl = doc["level"] | "ok";
+    const char* lbl = doc["label"] | "";
+
+    if (strcmp(lvl, "closed") == 0) {
+        next.arsLevel = 2;
+    } else if (strcmp(lvl, "warn") == 0) {
+        next.arsLevel = 1;
+    } else {
+        next.arsLevel = 0;
+    }
+
+    strncpy(next.arsDetail, lbl, sizeof(next.arsDetail) - 1);
+    next.arsDetail[sizeof(next.arsDetail) - 1] = '\0';
+    next.arsFetchedAtUtc = time(nullptr);
     return true;
 }
 
@@ -210,10 +300,25 @@ SyncResult performOnlineSync(WeatherCache& cache, bool keepWifiConnected) {
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        res.wifiConnected  = true;
-        res.ntpSynced      = syncNtpToRtc();
+        res.wifiConnected = true;
+        res.ntpSynced     = syncNtpToRtc();
         esp_task_wdt_reset();
-        res.weatherUpdated = fetchOpenMeteo(cache);
+
+        // Preserve existing marine/ARS data if one sub-request fails
+        WeatherCache next = cache;
+        next.magic   = WEATHER_MAGIC;
+        next.version = WEATHER_VERSION;
+
+        res.weatherUpdated = fetchOpenMeteoWeather(next);
+        esp_task_wdt_reset();
+        res.marineUpdated  = fetchOpenMeteoMarine(next);
+        esp_task_wdt_reset();
+        res.arsUpdated     = fetchArsCoquesAlert(next);
+
+        if (res.weatherUpdated || res.marineUpdated || res.arsUpdated) {
+            cache = next;
+            saveWeatherCache(cache);
+        }
     }
 
     if (!keepWifiConnected || !res.wifiConnected) {

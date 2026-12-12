@@ -4,6 +4,7 @@
 
 #include <SensirionI2cSht4x.h>
 #include <Wire.h>
+#include <esp_task_wdt.h>
 
 static uint8_t lipoVoltageToPercent(float v) {
     struct Point { float v; float pct; };
@@ -31,7 +32,7 @@ static uint8_t lipoVoltageToPercent(float v) {
 SensorReadings readSensors() {
     SensorReadings out = {};
 
-    // 1. SHT40 indoor temperature & humidity
+    // 1. SHT40 indoor temperature (humidity still sampled by chip, ignored in UI)
     SensirionI2cSht4x sht4x;
     sht4x.begin(Wire, I2C_ADDR_SHT40);
     float temp = 0.0f;
@@ -49,7 +50,7 @@ SensorReadings readSensors() {
     pinMode(PIN_BAT_EN, OUTPUT);
     digitalWrite(PIN_BAT_EN, HIGH);
     analogReadResolution(12);
-    analogSetPinAttenuation(PIN_BAT_ADC, ADC_11db);
+    analogSetAttenuation(ADC_11db);
     delay(8);
 
     uint32_t sumMv = 0;
@@ -73,6 +74,26 @@ void playButtonBeep(uint16_t freqHz, uint16_t durationMs) {
     pinMode(PIN_BUZZER, OUTPUT);
     tone(PIN_BUZZER, freqHz, durationMs);
     delay(durationMs + 5);
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+}
+
+void playCoquesDepartureChime() {
+    struct Note { uint16_t hz; uint16_t durMs; uint16_t gapMs; };
+    static constexpr Note kMelody[] = {
+        { 523,  115, 45 }, // C5
+        { 659,  115, 45 }, // E5
+        { 784,  115, 45 }, // G5
+        { 880,   95, 40 }, // A5
+        { 784,   95, 45 }, // G5
+        { 1047, 250, 20 }  // C6
+    };
+    pinMode(PIN_BUZZER, OUTPUT);
+    for (size_t i = 0; i < sizeof(kMelody) / sizeof(kMelody[0]); ++i) {
+        esp_task_wdt_reset();
+        tone(PIN_BUZZER, kMelody[i].hz, kMelody[i].durMs);
+        delay(kMelody[i].durMs + kMelody[i].gapMs);
+    }
     noTone(PIN_BUZZER);
     digitalWrite(PIN_BUZZER, LOW);
 }

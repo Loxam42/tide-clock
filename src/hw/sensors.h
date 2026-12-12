@@ -17,3 +17,6 @@ SensorReadings readSensors();
 
 // Gentle tactile feedback beep on manual button wake (if enabled in config.h).
 void playButtonBeep(uint16_t freqHz = 1800, uint16_t durationMs = 35);
+
+// Lively, non-stressful major-pentatonic chime for the best Coques departure.
+void playCoquesDepartureChime();

@@ -1,0 +1,141 @@
+name: Daily ARS Coques Sanitary Status
+
+on:
+  schedule:
+    - cron: "15 6 * * *" # 06:15 UTC daily (07:15 CET / 08:15 CEST)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-ars-status:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Fetch ARS Pays de la Loire status & generate coques_alert.json
+        run: |
+          python3 - <<'EOF'
+          import datetime
+          import json
+          import re
+          import urllib.request
+
+          BASE = "https://ars-pdl.fr/statistiques/Coquillages/Internet/data"
+          POINT_LON, POINT_LAT = -2.405, 47.274 # Plage Benoit / Baie du Pouliguen
+
+          def fetch_geojson_js(filename):
+              req = urllib.request.Request(
+                  f"{BASE}/{filename}",
+                  headers={"User-Agent": "LaBaule-TideClock-ARS-Check/1.0"}
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  text = resp.read().decode("utf-8", errors="replace")
+              # Strip "var json_... = " prefix and trailing ";"
+              idx = text.find("{")
+              end = text.rfind("}")
+              return json.loads(text[idx:end + 1])
+
+          def point_in_ring(x, y, ring):
+              inside = False
+              n = len(ring)
+              j = n - 1
+              for i in range(n):
+                  xi, yi = ring[i][0], ring[i][1]
+                  xj, yj = ring[j][0], ring[j][1]
+                  if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi):
+                      inside = not inside
+                  j = i
+              return inside
+
+          def point_in_geom(x, y, geom):
+              if not geom:
+                  return False
+              gtype = geom.get("type")
+              coords = geom.get("coordinates", [])
+              if gtype == "Polygon":
+                  return coords and point_in_ring(x, y, coords[0])
+              if gtype == "MultiPolygon":
+                  return any(poly and point_in_ring(x, y, poly[0]) for poly in coords)
+              return False
+
+          level = "ok"
+          label = ""
+          site = ""
+          sample_date = ""
+
+          # 1. Check closed zones polygons (all shellfish + species-specific)
+          for zfile in ("Zonesfermes_2.js", "Zonesfermesespce_1.js"):
+              try:
+                  gj = fetch_geojson_js(zfile)
+                  for feat in gj.get("features", []):
+                      props = feat.get("properties", {})
+                      ferm = (props.get("Fermeture") or "").lower()
+                      if "tous coquillages" in ferm or "coques" in ferm:
+                          if point_in_geom(POINT_LON, POINT_LAT, feat.get("geometry")):
+                              level = "closed"
+                              zone = props.get("NOM_ZONE") or "Baie de La Baule"
+                              label = f"Fermeture : {zone}"[:39]
+                              break
+              except Exception as exc:
+                  print(f"Warn reading {zfile}: {exc}")
+              if level == "closed":
+                  break
+
+          # 2. Check IFREMER / ARS site classifications for Coques in La Baule / Le Pouliguen
+          if level != "closed":
+              try:
+                  gj = fetch_geojson_js("Coquillages_3.js")
+                  worst_rank = 0
+                  for feat in gj.get("features", []):
+                      props = feat.get("properties", {})
+                      commune = (props.get("Commune") or "").upper()
+                      espece = (props.get("Espece") or "").lower()
+                      if ("BAULE" in commune or "POULIGUEN" in commune) and "coque" in espece:
+                          classement = (props.get("Classement") or "").strip()
+                          cl_low = classement.lower()
+                          rank = 0
+                          if "interdit" in cl_low or "ferm" in cl_low or "mauvais" in cl_low:
+                              rank = 2
+                          elif "déconseill" in cl_low or "deconseill" in cl_low:
+                              rank = 1
+
+                          if rank > worst_rank:
+                              worst_rank = rank
+                              site = props.get("Nom du site") or ""
+                              sample_date = props.get("Dt plv") or ""
+                              short_site = re.sub(r"^IFREMER\s*-\s*", "", site).strip()
+                              label = f"{short_site} : {classement}"[:39]
+
+                  if worst_rank == 2:
+                      level = "closed"
+                  elif worst_rank == 1:
+                      level = "warn"
+              except Exception as exc:
+                  print(f"Warn reading Coquillages_3.js: {exc}")
+
+          payload = {
+              "level": level,
+              "label": label,
+              "site": site,
+              "date": sample_date,
+              "updated_utc": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("coques_alert.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print(json.dumps(payload, ensure_ascii=False))
+          EOF
+
+      - name: Publish coques_alert.json to ars-data branch
+        run: |
+          mkdir -p /tmp/ars_out
+          cp coques_alert.json /tmp/ars_out/coques_alert.json
+          cd /tmp/ars_out
+          git init -b ars-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coques_alert.json
+          git commit -m "Update ARS coques sanitary status"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin ars-data

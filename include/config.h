@@ -5,8 +5,10 @@
 // ============================================================================
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 #endif
+
+constexpr const char* BRAND_NAME = "Hubault Technologies";
 
 // Geographic coordinates: La Baule-Escoublac, France
 constexpr double LA_BAULE_LAT = 47.286;
@@ -26,7 +28,7 @@ constexpr const char* POSIX_TZ = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 // Deep-sleep & decoupled sync schedule
 constexpr uint32_t OFFLINE_REFRESH_INTERVAL_SEC = 1800;   // 30 min (:00 and :30)
-constexpr uint32_t ONLINE_SYNC_INTERVAL_SEC     = 10800;  // 3 hours
+constexpr uint32_t ONLINE_SYNC_INTERVAL_SEC     = 21600;  // 6 hours daytime Wi-Fi sync
 constexpr int      QUIET_HOURS_START            = 23;     // Skip auto Wi-Fi 23:00..05:59
 constexpr int      QUIET_HOURS_END              = 6;
 
@@ -46,9 +48,23 @@ constexpr bool     ENABLE_BUTTON_BEEP           = true;
 // Captive portal SSID (open AP when parent presses KEY2)
 constexpr const char* PORTAL_AP_NAME = "LaBaule-Maree";
 
-// Pull-based HTTPS OTA (GitHub Releases published from the `live` branch)
+// Pull-based HTTPS OTA & Daily ARS Sanitary Status (GitHub)
 constexpr const char* OTA_MANIFEST_URL =
     "https://github.com/Loxam42/tide-clock/releases/latest/download/manifest.json";
+constexpr const char* ARS_ALERT_URL =
+    "https://raw.githubusercontent.com/Loxam42/tide-clock/ars-data/coques_alert.json";
 constexpr uint32_t OTA_CHECK_INTERVAL_SEC  = 86400; // Check once every 24h (or on KEY0)
 constexpr float    OTA_MIN_BATTERY_VOLTAGE = 3.70f; // Never flash on low battery
 constexpr uint32_t OTA_HTTP_TIMEOUT_MS     = 12000;
+
+// La Pêche aux Coques planner & safety thresholds
+constexpr float   COQUES_LUNCH_START_H        = 12.0f; // Lunch exclusion 12h00..14h00
+constexpr float   COQUES_LUNCH_END_H          = 14.0f;
+constexpr float   COQUES_DEPARTURE_LEAD_H     = 0.5f;  // Depart 30 min before low tide
+constexpr float   COQUES_RETURN_MARGIN_H      = 0.75f; // Need 45 min after BM before sunset
+constexpr uint8_t COQUES_MIN_GOOD_COEFF       = 65;
+constexpr float   COQUES_RAIN_48H_ALERT_MM    = 15.0f; // 48h heavy rain runoff warning
+constexpr float   COQUES_WIND_GUST_ALERT_KMH  = 55.0f;
+constexpr float   COQUES_WAVE_ALERT_M         = 2.0f;
+constexpr float   COQUES_CHIME_MIN_H          = 7.5f;  // Only play audio cue 07h30..20h00
+constexpr float   COQUES_CHIME_MAX_H          = 20.0f;

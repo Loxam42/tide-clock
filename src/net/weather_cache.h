@@ -22,14 +22,31 @@ struct WeatherCache {
 
     // Current weather
     float        tempC;
-    float        apparentTempC;
     float        windKmh;
     float        windGustKmh;
     int16_t      windDirDeg;
     uint8_t      wmoCode;
-    uint8_t      humidityPct;
 
-    // Multi-day forecast
+    // Today's 24 hourly points (00h..23h local) for sinusoid weather bar
+    int8_t       hourlyTempC[24];
+    uint8_t      hourlyWmo[24];
+    bool         hourlyValid;
+
+    // 48h heavy-rain runoff check (past 2 days precipitation sum)
+    float        rainPast48hMm;
+    bool         rainAlert48h;
+
+    // Open-Meteo Marine API
+    float        seaTempC;
+    float        waveHeightM;
+    bool         marineValid;
+
+    // ARS Pays de la Loire sanitary status (updated daily via GitHub Action)
+    uint8_t      arsLevel;       // 0=OK/Silent, 1=Déconseillé, 2=Fermé
+    char         arsDetail[40];
+    time_t       arsFetchedAtUtc;
+
+    // Multi-day forecast ([0]=Today, [1..3]=Next 3 days)
     DailyWeather days[WEATHER_FORECAST_DAYS];
 };
 
@@ -37,23 +54,18 @@ struct SyncResult {
     bool wifiConnected;
     bool ntpSynced;
     bool weatherUpdated;
+    bool marineUpdated;
+    bool arsUpdated;
 };
 
-// Load/save cached weather blob from NVS ("meteo" namespace)
 bool loadWeatherCache(WeatherCache& out);
 bool saveWeatherCache(const WeatherCache& in);
 
-// Track whether Wi-Fi credentials have been configured in NVS
 bool hasStoredWifiCredentials();
 void markWifiConfigured(bool configured);
 
-// Perform a short, timeout-bounded Wi-Fi connection, NTP->PCF8563 sync,
-// and Open-Meteo forecast fetch. If keepWifiConnected is true and Wi-Fi
-// connected, leaves Wi-Fi up so caller can run OTA without reconnecting;
-// caller must then invoke wifiDisconnectAndOff().
 SyncResult performOnlineSync(WeatherCache& cache, bool keepWifiConnected = false);
 void wifiDisconnectAndOff();
 
-// French UI helpers for WMO codes & compass directions
 const char* wmoToFrenchLabel(uint8_t code);
 const char* degToFrenchCompass(int16_t deg);
