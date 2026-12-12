@@ -66,7 +66,9 @@ bool loadWeatherCache(WeatherCache& out);
 bool saveWeatherCache(const WeatherCache& in);
 
 bool hasStoredWifiCredentials();
+bool getStoredWifiSsid(char* outSsid, size_t maxLen);
 void markWifiConfigured(bool configured);
+void forgetWifiCredentials();
 
 SyncResult performOnlineSync(WeatherCache& cache, bool keepWifiConnected = false);
 void wifiDisconnectAndOff();

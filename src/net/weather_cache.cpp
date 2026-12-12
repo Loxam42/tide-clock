@@ -65,12 +65,58 @@ bool hasStoredWifiCredentials() {
     return hasSsid;
 }
 
+bool getStoredWifiSsid(char* outSsid, size_t maxLen) {
+    if (!outSsid || maxLen == 0) return false;
+    outSsid[0] = '\0';
+
+    const WiFiMode_t prevMode = WiFi.getMode();
+    if (prevMode == WIFI_OFF) {
+        WiFi.mode(WIFI_STA);
+    }
+
+    wifi_config_t conf = {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK && conf.sta.ssid[0] != '\0') {
+        size_t copyLen = sizeof(conf.sta.ssid);
+        if (copyLen >= maxLen) copyLen = maxLen - 1;
+        memcpy(outSsid, conf.sta.ssid, copyLen);
+        outSsid[copyLen] = '\0';
+    }
+
+    if (prevMode == WIFI_OFF) {
+        WiFi.mode(WIFI_OFF);
+    }
+    return outSsid[0] != '\0';
+}
+
 void markWifiConfigured(bool configured) {
     Preferences prefs;
     if (prefs.begin(NVS_NS_SYS, false)) {
         prefs.putBool("wifi_cfg", configured);
         prefs.end();
     }
+}
+
+void forgetWifiCredentials() {
+    markWifiConfigured(false);
+
+    const WiFiMode_t prevMode = WiFi.getMode();
+    if (prevMode == WIFI_OFF) {
+        WiFi.mode(WIFI_STA);
+    } else if (prevMode == WIFI_AP) {
+        WiFi.mode(WIFI_AP_STA);
+    }
+
+    WiFi.persistent(true);
+    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+    WiFi.disconnect(false, true);
+
+    wifi_config_t emptySta = {};
+    esp_wifi_set_config(WIFI_IF_STA, &emptySta);
+
+    if (prevMode == WIFI_OFF) {
+        WiFi.mode(WIFI_OFF);
+    }
+    Serial.println("[WIFI] Saved Wi-Fi credentials forgotten.");
 }
 
 static bool syncNtpToRtc() {

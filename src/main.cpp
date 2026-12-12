@@ -266,6 +266,9 @@ void setup() {
     // 6. Decide whether to perform brief Wi-Fi sync (NTP -> PCF8563 + Open-Meteo)
     time_t nowUtc = time(nullptr);
     const bool hasWifi = hasStoredWifiCredentials();
+    if (!hasWifi) {
+        rtcLastSyncOk = false;
+    }
     const bool intervalElapsed = (rtcLastOnlineSync == 0) ||
                                  (nowUtc < rtcLastOnlineSync) ||
                                  ((nowUtc - rtcLastOnlineSync) >= ONLINE_SYNC_INTERVAL_SEC);
