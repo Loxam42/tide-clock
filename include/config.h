@@ -81,9 +81,10 @@ constexpr float   BOAT_PORT_BUFFER_HOURS    = 0.5f;  // Always apply 30 min safe
 constexpr float   BOAT_MAX_SAFE_WAVE_M      = 1.2f;  // Avoid choppy swell > 1.2m
 constexpr uint8_t BOAT_CALM_WIND_KMH        = 16;    // Ideal calm wind for small motorboat
 constexpr uint8_t BOAT_MAX_SAFE_WIND_KMH    = 30;    // Too choppy above 30 km/h
-constexpr uint8_t HOBIE_MIN_IDEAL_WIND_KMH  = 12;    // Sweet spot: 12..26 km/h breeze
-constexpr uint8_t HOBIE_MAX_IDEAL_WIND_KMH  = 26;
-constexpr uint8_t HOBIE_MAX_SAFE_WIND_KMH   = 35;    // Unsafe above 35 km/h
+constexpr uint8_t HOBIE_MIN_WIND_KMH        = 10;    // Strict minimum wind 10 km/h
+constexpr uint8_t HOBIE_MAX_WIND_KMH        = 28;    // Strict maximum wind 28 km/h
+constexpr uint8_t HOBIE_MIN_IDEAL_WIND_KMH  = 12;    // Sweet spot: 12..24 km/h breeze
+constexpr uint8_t HOBIE_MAX_IDEAL_WIND_KMH  = 24;
 constexpr float   HOBIE_MAX_SAFE_WAVE_M     = 1.4f;  // Heavy swell limit for beach launch
 constexpr float   HOBIE_MIN_HEIGHT_M        = 3.10f; // Water >= 3.10m for beach launch/return
 constexpr float   HOBIE_MIN_TOUR_HOURS      = 2.0f;  // Minimum 2h continuous daylight window

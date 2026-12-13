@@ -131,6 +131,67 @@ bool isWeatherFresh(const DashboardState& st) {
            (st.nowUtc - st.weather.fetchedAtUtc) <= WEATHER_MAX_AGE_SEC;
 }
 
+void formatArsDetailForMain(const char* raw, char* out, size_t len) {
+    if (!raw || len == 0) {
+        if (len > 0) out[0] = '\0';
+        return;
+    }
+    const char* sep = strstr(raw, " : ");
+    const char* src = (sep != nullptr) ? (sep + 3) : raw;
+    while (*src == ' ') ++src;
+
+    char tmp[128];
+    size_t ti = 0;
+    for (size_t i = 0; src[i] != '\0' && ti + 1 < sizeof(tmp); ++i) {
+        if (src[i] == '(') {
+            const char* close = strchr(src + i + 1, ')');
+            if (close != nullptr) {
+                bool hasArs = false;
+                for (const char* p = src + i + 1; p + 2 < close; ++p) {
+                    if ((p[0] == 'a' || p[0] == 'A') &&
+                        (p[1] == 'r' || p[1] == 'R') &&
+                        (p[2] == 's' || p[2] == 'S')) {
+                        hasArs = true;
+                        break;
+                    }
+                }
+                if (hasArs) {
+                    while (ti > 0 && tmp[ti - 1] == ' ') --ti;
+                    i = static_cast<size_t>(close - src);
+                    continue;
+                }
+            }
+        }
+        tmp[ti++] = src[i];
+    }
+    while (ti > 0 && tmp[ti - 1] == ' ') --ti;
+    tmp[ti] = '\0';
+
+    strncpy(out, tmp, len - 1);
+    out[len - 1] = '\0';
+    if (out[0] >= 'a' && out[0] <= 'z') {
+        out[0] = static_cast<char>(out[0] - ('a' - 'A'));
+    }
+}
+
+void formatBuildDateFR(char* out, size_t len) {
+    static const char* const kBuildMonths[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    char mon[8] = {};
+    int day = 0, year = 0;
+    if (sscanf(__DATE__, "%3s %d %d", mon, &day, &year) == 3) {
+        for (int i = 0; i < 12; ++i) {
+            if (strcmp(mon, kBuildMonths[i]) == 0) {
+                snprintf(out, len, "%d %s %d", day, kMonthsShort[i], year);
+                return;
+            }
+        }
+    }
+    snprintf(out, len, "%s", __DATE__);
+}
+
 void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
     // #H2: Light-gray rounded header matching card title headers across all 6 cards
     drawThickRoundRect(c, 14, 6, 772, 34, 8, G_BLACK, 2);
@@ -147,22 +208,10 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
              tmLoc.tm_mday,
              kMonthsShort[tmLoc.tm_mon % 12]);
     drawTextFR(c, 26, 28, &InterBold16px, G_BLACK, locDateBuf);
-
-    // Center: Sunrise - Sunset evenly centered across the 800px header
-    if (st.astro.sunValid) {
-        char sr[8], ss[8], sunBuf[24];
-        formatFrenchHour(st.astro.sunriseLocalH, sr, sizeof(sr));
-        formatFrenchHour(st.astro.sunsetLocalH, ss, sizeof(ss));
-        snprintf(sunBuf, sizeof(sunBuf), "%s - %s", sr, ss);
-        const int16_t totalW = 18 + measureTextFR(&InterRegular14px, sunBuf);
-        const int16_t sunX   = (EPD_WIDTH - totalW) / 2;
-        c.drawFastHLine(sunX, 25, 14, G_BLACK);
-        c.fillCircle(sunX + 7, 22, 4, G_WHITE);
-        c.drawCircle(sunX + 7, 22, 4, G_BLACK);
-        drawTextFR(c, sunX + 18, 28, &InterRegular14px, G_BLACK, sunBuf);
-    }
+    const int16_t leftEnd = 26 + measureTextFR(&InterBold16px, locDateBuf);
 
     const int16_t brandLeft = 772 - measureTextFR(&InterRegular13px, BRAND_NAME);
+    int16_t rightStart      = brandLeft - 8;
 
     // Battery icon shown ONLY when it is time to recharge (< 3.55V)
     if (st.sensors.batteryLow) {
@@ -170,12 +219,50 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
         ui::drawBatteryIcon(c, batBadgeLeft + 16, 9, st.sensors.batteryPct, true, G_BLACK, G_LIGHT_GRAY);
         c.fillRoundRect(batBadgeLeft, 24, 68, 13, 3, G_BLACK);
         drawCenteredTextFR(c, batBadgeLeft + 34, 34, &InterRegular11px, G_WHITE, "CHARGER");
+        rightStart = batBadgeLeft - 6;
     }
 
     // Slashed Wi-Fi icon shown ONLY when disconnected during daytime (never at night)
     if (!st.lastWifiOk && !isNight) {
         const int16_t wifiX = st.sensors.batteryLow ? (brandLeft - 98) : 606;
         ui::drawWifiIcon(c, wifiX, 28, false, G_BLACK, G_DARK_GRAY);
+        rightStart = wifiX - 10;
+    }
+
+    char sunBuf[24] = {};
+    int16_t sunW    = 0;
+    if (st.astro.sunValid) {
+        char sr[8], ss[8];
+        formatFrenchHour(st.astro.sunriseLocalH, sr, sizeof(sr));
+        formatFrenchHour(st.astro.sunsetLocalH, ss, sizeof(ss));
+        snprintf(sunBuf, sizeof(sunBuf), "%s - %s", sr, ss);
+        sunW = 18 + measureTextFR(&InterRegular14px, sunBuf);
+    }
+
+    if (st.activeView == VIEW_DASHBOARD && st.tides.valid) {
+        char coeffBuf[18];
+        snprintf(coeffBuf, sizeof(coeffBuf), "Coeff. %u", st.tides.currentCoeff);
+        const int16_t coeffW = max<int16_t>(86, measureTextFR(&InterBold14px, coeffBuf) + 18);
+        constexpr int16_t coeffH = 22;
+        const int16_t numGaps    = (sunW > 0) ? 3 : 2;
+        const int16_t gap        = max<int16_t>(8, (rightStart - leftEnd - coeffW - sunW) / numGaps);
+        const int16_t coeffX     = leftEnd + gap;
+        c.fillRoundRect(coeffX, 12, coeffW, coeffH, 5, G_DARK_GRAY);
+        drawCenteredTextFR(c, coeffX + coeffW / 2, 28, &InterBold14px, G_WHITE, coeffBuf);
+
+        if (sunW > 0) {
+            const int16_t sunX = coeffX + coeffW + gap;
+            c.drawFastHLine(sunX, 25, 14, G_BLACK);
+            c.fillCircle(sunX + 7, 22, 4, G_WHITE);
+            c.drawCircle(sunX + 7, 22, 4, G_BLACK);
+            drawTextFR(c, sunX + 18, 28, &InterRegular14px, G_BLACK, sunBuf);
+        }
+    } else if (sunW > 0) {
+        const int16_t sunX = (EPD_WIDTH - sunW) / 2;
+        c.drawFastHLine(sunX, 25, 14, G_BLACK);
+        c.fillCircle(sunX + 7, 22, 4, G_WHITE);
+        c.drawCircle(sunX + 7, 22, 4, G_BLACK);
+        drawTextFR(c, sunX + 18, 28, &InterRegular14px, G_BLACK, sunBuf);
     }
 
     drawRightTextFR(c, 772, 27, &InterRegular13px, G_BLACK, BRAND_NAME);
@@ -187,12 +274,11 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
 
     const bool hasHourlyBar = weatherFresh && st.weather.hourlyValid;
 
-    // Left column bounds: x=14..446 (w=432)
-    constexpr int16_t GX = 36;
-    constexpr int16_t GY = 50;
-    constexpr int16_t GW = 408;
-    const int16_t plotBot = hasHourlyBar ? 248 : 298;
-    const int16_t plotTop = GY + 26;
+    // Left column bounds: x=14..446 (w=432), starts cleanly right under #H2 header
+    constexpr int16_t GX = 40;
+    constexpr int16_t GW = 404;
+    constexpr int16_t plotTop = 48;
+    const int16_t plotBot = hasHourlyBar ? 226 : 276;
     const int16_t plotH   = plotBot - plotTop;
 
     const float minM  = floorf(ts.minHeightM * 2.0f) / 2.0f;
@@ -237,7 +323,7 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         drawDashedHLine(c, GX, GX + GW, y, G_DARK_GRAY, 4, 5);
         char mBuf[8];
         snprintf(mBuf, sizeof(mBuf), "%dm", m);
-        drawRightTextFR(c, GX - 4, y + 5, &InterRegular13px, G_DARK_GRAY, mBuf);
+        drawRightTextFR(c, GX - 4, y + 5, &InterRegular14px, G_DARK_GRAY, mBuf);
     }
 
     // Water fill below curve
@@ -276,19 +362,7 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
     // Crisp bottom X-axis line
     c.drawFastHLine(GX, plotBot, GW + 1, G_DARK_GRAY);
 
-    // Top status strip above plotTop (y=50..72): "Marée montante / descendante" + Lighter "Coeff." pill
-    ui::drawTideArrow(c, GX + 7, GY + 10, 12, ts.isRising);
-    char hdrStat[48];
-    snprintf(hdrStat, sizeof(hdrStat), "%s · %.1fm",
-             ts.isRising ? "Marée montante" : "Marée descendante", ts.currentHeightM);
-    drawTextFR(c, GX + 20, GY + 16, &InterBold16px, G_BLACK, hdrStat);
-
-    c.fillRoundRect(GX + GW - 102, GY + 1, 102, 22, 5, G_DARK_GRAY);
-    char coeffBadge[18];
-    snprintf(coeffBadge, sizeof(coeffBadge), "Coeff. %u", ts.currentCoeff);
-    drawCenteredTextFR(c, GX + GW - 51, GY + 16, &InterBold14px, G_WHITE, coeffBadge);
-
-    // Live 2px vertical progression line drawn BEFORE extrema labels
+    // Live 2px vertical progression line drawn BEFORE extrema labels & Coeff badge
     const int16_t nowX = hourToX(ts.nowLocalHour);
     const int16_t nowY = heightToY(ts.currentHeightM);
     c.drawFastVLine(nowX, plotTop, plotH, G_BLACK);
@@ -315,11 +389,13 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
                                      static_cast<int16_t>(GX + GW - lw / 2 - 5));
 
         const int16_t ty = ev.isHigh
-                               ? max<int16_t>(plotTop + 12, ey - 8)
+                               ? max<int16_t>(plotTop + 14, ey - 8)
                                : min<int16_t>(plotBot - 5, ey + 16);
         const int16_t pillX = max<int16_t>(GX + 1, cx - lw / 2 - 4);
+        const int16_t pillY = ty - 13;
         const int16_t pillW = min<int16_t>(lw + 8, (GX + GW - 1) - pillX);
-        c.fillRoundRect(pillX, ty - 13, pillW, 17, 4, G_WHITE);
+        constexpr int16_t pillH = 18;
+        c.fillRoundRect(pillX, pillY, pillW, pillH, 4, G_WHITE);
         drawCenteredTextFR(c, cx, ty, &InterBold14px, G_BLACK, lbl);
     }
 
@@ -330,66 +406,70 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         char hLbl[6];
         snprintf(hLbl, sizeof(hLbl), "%02dh", hr % 24);
         if (hr == 0) {
-            drawTextFR(c, tx, plotBot + 17, &InterRegular13px, G_DARK_GRAY, hLbl);
+            drawTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, hLbl);
         } else if (hr == 24) {
-            drawRightTextFR(c, tx, plotBot + 17, &InterRegular13px, G_DARK_GRAY, "00h");
+            drawRightTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, "00h");
         } else {
-            drawCenteredTextFR(c, tx, plotBot + 17, &InterRegular13px, G_DARK_GRAY, hLbl);
+            drawCenteredTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, hLbl);
         }
     }
 
-    // Hourly weather bar BELOW the sinusoid (icon + temperature with just °, no C)
+    // Hourly weather bar BELOW the sinusoid (icon + larger temperature with just °)
     if (hasHourlyBar) {
-        const int16_t wy = plotBot + 23; // y=271..317
-        c.fillRoundRect(GX, wy, GW, 46, 6, G_LIGHT_GRAY);
+        const int16_t wy = plotBot + 24; // y=250..298
+        c.fillRoundRect(GX, wy, GW, 48, 6, G_LIGHT_GRAY);
         for (int hr = 3; hr <= 21; hr += 3) {
             const int16_t cx = hourToX(static_cast<float>(hr));
-            ui::drawWeatherIcon(c, cx, wy + 15, 20, st.weather.hourlyWmo[hr]);
+            ui::drawWeatherIcon(c, cx, wy + 16, 22, st.weather.hourlyWmo[hr]);
             char tStr[8];
             snprintf(tStr, sizeof(tStr), "%d°", static_cast<int>(st.weather.hourlyTempC[hr]));
-            drawCenteredTextFR(c, cx, wy + 40, &InterBold14px, G_BLACK, tStr);
+            drawCenteredTextFR(c, cx, wy + 42, &InterBold16px, G_BLACK, tStr);
         }
     }
 }
 
 void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
     constexpr int16_t X = 14;
-    constexpr int16_t Y = 324;
+    constexpr int16_t Y = 304;
     constexpr int16_t W = 432;
-    constexpr int16_t H = 150;
+    constexpr int16_t H = 170;
 
     drawThickRoundRect(c, X, Y, W, H, 8, G_BLACK, 2);
-    c.fillRoundRect(X + 2, Y + 2, W - 4, 24, 6, G_LIGHT_GRAY);
+    c.fillRoundRect(X + 2, Y + 2, W - 4, 28, 6, G_LIGHT_GRAY);
 
     if (weatherFresh) {
-        drawTextFR(c, X + 12, Y + 19, &InterBold14px, G_BLACK, "MÉTÉO & MER");
+        drawTextFR(c, X + 12, Y + 21, &InterBold16px, G_BLACK, "MÉTÉO & MER");
 
         // Age indicator only if older than 2 hours
         const long ageH = static_cast<long>((st.nowUtc - st.weather.fetchedAtUtc) / 3600);
         if (ageH >= 2) {
             char ageBuf[24];
             snprintf(ageBuf, sizeof(ageBuf), "il y a %ldh", ageH);
-            drawRightTextFR(c, X + W - 12, Y + 19, &InterRegular13px, G_DARK_GRAY, ageBuf);
+            drawRightTextFR(c, X + W - 12, Y + 21, &InterRegular13px, G_DARK_GRAY, ageBuf);
         }
 
-        // Left half: Current Air (°C), WMO label, Wind icon + speed, lighter Mer + Houle pill
-        ui::drawWeatherIcon(c, X + 34, Y + 58, 34, st.weather.wmoCode);
+        // Left half: Large Air °C (28px), bold WMO label, wind/rafales, softer Mer + Houle pill
+        ui::drawWeatherIcon(c, X + 36, Y + 64, 38, st.weather.wmoCode);
         char airBuf[16];
         snprintf(airBuf, sizeof(airBuf), "%.0f°C", st.weather.tempC);
-        drawTextFR(c, X + 62, Y + 68, &InterBold24px, G_BLACK, airBuf);
+        drawTextFR(c, X + 66, Y + 76, &InterBold28px, G_BLACK, airBuf);
 
-        drawTextFR(c, X + 14, Y + 89, &InterRegular14px, G_BLACK,
-                   wmoToFrenchLabel(st.weather.wmoCode));
+        const char* wmoLbl = wmoToFrenchLabel(st.weather.wmoCode);
+        const Gray2Font* wmoFont = (measureTextFR(&InterBold16px, wmoLbl) <= 204)
+                                       ? &InterBold16px : &InterBold14px;
+        drawTextFR(c, X + 14, Y + 101, wmoFont, G_BLACK, wmoLbl);
 
-        ui::drawWindIcon(c, X + 14, Y + 98, 14, G_BLACK);
+        ui::drawWindIcon(c, X + 14, Y + 111, 15, G_BLACK);
         char windBuf[40];
         snprintf(windBuf, sizeof(windBuf), "%.0f km/h (rafales %.0f km/h)",
                  st.weather.windKmh, st.weather.windGustKmh);
-        const Gray2Font* wf = (measureTextFR(&InterRegular13px, windBuf) <= 190)
-                                  ? &InterRegular13px : &InterRegular11px;
-        drawTextFR(c, X + 33, Y + 109, wf, G_DARK_GRAY, windBuf);
+        const Gray2Font* wf = (measureTextFR(&InterRegular14px, windBuf) <= 186)
+                                  ? &InterRegular14px
+                                  : ((measureTextFR(&InterRegular13px, windBuf) <= 186)
+                                         ? &InterRegular13px : &InterRegular11px);
+        drawTextFR(c, X + 34, Y + 122, wf, G_DARK_GRAY, windBuf);
 
-        c.fillRoundRect(X + 12, Y + 116, 206, 26, 5, G_DARK_GRAY);
+        c.fillRoundRect(X + 12, Y + 132, 208, 28, 5, G_DARK_GRAY);
         char marineBuf[36];
         if (st.weather.marineValid) {
             snprintf(marineBuf, sizeof(marineBuf), "Mer %.0f°C · Houle %.1fm",
@@ -397,14 +477,16 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
         } else {
             snprintf(marineBuf, sizeof(marineBuf), "Mer --°C · Houle --m");
         }
-        drawCenteredTextFR(c, X + 115, Y + 134, &InterBold14px, G_WHITE, marineBuf);
+        const Gray2Font* mf = (measureTextFR(&InterBold16px, marineBuf) <= 198)
+                                  ? &InterBold16px : &InterBold14px;
+        drawCenteredTextFR(c, X + 116, Y + 152, mf, G_WHITE, marineBuf);
 
-        // Right half: 3-day forecast (dates, NEVER "Dem.")
-        const int16_t FX   = X + 224;
-        const int16_t colW = 69;
+        // Right half: 3-day forecast (larger readable print)
+        const int16_t FX   = X + 226;
+        const int16_t colW = 68;
         for (int d = 1; d <= 3; ++d) {
             const int16_t cx = FX + (d - 1) * colW + colW / 2;
-            c.drawFastVLine(FX + (d - 1) * colW, Y + 32, H - 40, G_LIGHT_GRAY);
+            c.drawFastVLine(FX + (d - 1) * colW, Y + 36, H - 44, G_LIGHT_GRAY);
 
             char dayLbl[16];
             if (st.tides.valid && d < TIDE_DAYS_WINDOW) {
@@ -414,19 +496,19 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             } else {
                 snprintf(dayLbl, sizeof(dayLbl), "J+%d", d);
             }
-            drawCenteredTextFR(c, cx, Y + 48, &InterBold14px, G_BLACK, dayLbl);
+            drawCenteredTextFR(c, cx, Y + 52, &InterBold14px, G_BLACK, dayLbl);
 
-            ui::drawWeatherIcon(c, cx, Y + 76, 24, st.weather.days[d].wmoCode);
+            ui::drawWeatherIcon(c, cx, Y + 84, 26, st.weather.days[d].wmoCode);
 
             char maxStr[12], minStr[12];
             snprintf(maxStr, sizeof(maxStr), "%.0f°C", st.weather.days[d].tempMaxC);
             snprintf(minStr, sizeof(minStr), "%.0f°C", st.weather.days[d].tempMinC);
-            drawCenteredTextFR(c, cx, Y + 112, &InterBold16px, G_BLACK, maxStr);
-            drawCenteredTextFR(c, cx, Y + 134, &InterRegular14px, G_DARK_GRAY, minStr);
+            drawCenteredTextFR(c, cx, Y + 124, &InterBold18px, G_BLACK, maxStr);
+            drawCenteredTextFR(c, cx, Y + 149, &InterRegular16px, G_DARK_GRAY, minStr);
         }
     } else {
-        // Graceful offline alternative: 4-day Coefficient numbers WITHOUT "Dem."
-        drawTextFR(c, X + 12, Y + 19, &InterBold14px, G_BLACK, "COEFFICIENTS À VENIR");
+        // Graceful offline alternative: large-print 4-day Coefficient numbers WITHOUT "Dem."
+        drawTextFR(c, X + 12, Y + 21, &InterBold16px, G_BLACK, "COEFFICIENTS À VENIR");
 
         const int16_t colW = (W - 24) / 4;
         for (int i = 0; i < 4; ++i) {
@@ -436,19 +518,19 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             const uint8_t cMax = max(d.amCoeff, d.pmCoeff);
 
             if (i > 0) {
-                c.drawFastVLine(colX, Y + 32, H - 40, G_LIGHT_GRAY);
+                c.drawFastVLine(colX, Y + 36, H - 44, G_LIGHT_GRAY);
             }
 
             char dLbl[16];
             if (i == 0) snprintf(dLbl, sizeof(dLbl), "Auj.");
             else snprintf(dLbl, sizeof(dLbl), "%s %d", kWeekdaysShort[d.weekday % 7], d.day);
-            drawCenteredTextFR(c, cx, Y + 48, &InterBold14px, G_DARK_GRAY, dLbl);
+            drawCenteredTextFR(c, cx, Y + 52, &InterBold16px, G_DARK_GRAY, dLbl);
 
-            c.fillRoundRect(cx - 34, Y + 56, 68, 44, 6, G_LIGHT_GRAY);
-            c.drawRoundRect(cx - 34, Y + 56, 68, 44, 6, G_BLACK);
+            c.fillRoundRect(cx - 37, Y + 62, 74, 48, 6, G_LIGHT_GRAY);
+            c.drawRoundRect(cx - 37, Y + 62, 74, 48, 6, G_BLACK);
             char cStr[8];
             snprintf(cStr, sizeof(cStr), "%u", cMax);
-            drawCenteredTextFR(c, cx, Y + 88, &InterBold24px, G_BLACK, cStr);
+            drawCenteredTextFR(c, cx, Y + 97, &InterBold28px, G_BLACK, cStr);
 
             float bestBmH = -1.0f;
             float minBmM  = 99.0f;
@@ -461,8 +543,8 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             if (bestBmH >= 0.0f) {
                 char bmStr[8];
                 formatFrenchHour(bestBmH, bmStr, sizeof(bmStr));
-                drawCenteredTextFR(c, cx, Y + 119, &InterRegular13px, G_DARK_GRAY, "Basse mer");
-                drawCenteredTextFR(c, cx, Y + 138, &InterBold14px, G_BLACK, bmStr);
+                drawCenteredTextFR(c, cx, Y + 132, &InterRegular14px, G_DARK_GRAY, "Basse mer");
+                drawCenteredTextFR(c, cx, Y + 154, &InterBold16px, G_BLACK, bmStr);
             }
         }
     }
@@ -596,8 +678,8 @@ const char* pickBoatQuip(const BoatTourSlot& bt, bool weatherFresh) {
     if (bt.avgWaveM >= 0.0f && bt.avgWaveM <= 1.0f && bt.avgWindKmh <= BOAT_CALM_WIND_KMH) {
         return "Mer calme, parfait pour flâner !";
     }
-    if (!bt.dryWeather) return "Quelques gouttes : ciré conseillé";
-    return "Belle fenêtre calme sur la baie";
+    if (!bt.dryWeather) return "Quelques gouttes : ciré conseillé !";
+    return "Belle fenêtre calme sur la baie !";
 }
 
 void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16_t h,
@@ -605,31 +687,31 @@ void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16
     if (!port.valid) return;
 
     drawThickRoundRect(c, x, y, w, h, 9, G_BLACK, 2);
-    c.fillRoundRect(x + 2, y + 2, w - 4, 26, 7, G_LIGHT_GRAY);
-    drawTextFR(c, x + 12, y + 20, &InterBold14px, G_BLACK, "SORTIE EN BATEAU");
+    c.fillRoundRect(x + 2, y + 2, w - 4, 28, 7, G_LIGHT_GRAY);
+    drawTextFR(c, x + 12, y + 21, &InterBold16px, G_BLACK, "SORTIE EN BATEAU");
 
     const char* badgeTxt = port.openNow ? "PORT OUVERT" : "PORT FERMÉ";
     if (port.openNow) {
-        c.fillRoundRect(x + w - 116, y + 4, 108, 20, 4, G_BLACK);
-        drawCenteredTextFR(c, x + w - 62, y + 18, &InterBold12px, G_WHITE, badgeTxt);
+        c.fillRoundRect(x + w - 116, y + 5, 108, 21, 4, G_DARK_GRAY);
+        drawCenteredTextFR(c, x + w - 62, y + 19, &InterBold12px, G_WHITE, badgeTxt);
     } else {
-        c.fillRoundRect(x + w - 116, y + 4, 108, 20, 4, G_WHITE);
-        c.drawRoundRect(x + w - 116, y + 4, 108, 20, 4, G_BLACK);
-        drawCenteredTextFR(c, x + w - 62, y + 18, &InterBold12px, G_BLACK, badgeTxt);
+        c.fillRoundRect(x + w - 116, y + 5, 108, 21, 4, G_WHITE);
+        c.drawRoundRect(x + w - 116, y + 5, 108, 21, 4, G_BLACK);
+        drawCenteredTextFR(c, x + w - 62, y + 19, &InterBold12px, G_BLACK, badgeTxt);
     }
 
-    const int16_t cardY = y + 34;
-    const int16_t cardH = h - 42;
+    const int16_t cardY = y + 36;
+    const int16_t cardH = h - 46;
     c.fillRoundRect(x + 10, cardY, w - 20, cardH, 6, G_WHITE);
     c.drawRoundRect(x + 10, cardY, w - 20, cardH, 6, G_DARK_GRAY);
 
-    // Unified styling with PÊCHE AUX COQUES (3-star rating + regular 16px row + 2 larger lines)
+    // Unified senior large-print card (18px primary row, 16px context + wrapped quip)
     const BoatTourSlot& bt = port.bestTour3h;
     if (!bt.valid) {
-        drawCenteredTextFR(c, x + w / 2, cardY + 34, &InterBold14px, G_DARK_GRAY,
+        drawCenteredTextFR(c, x + w / 2, cardY + 52, &InterBold16px, G_DARK_GRAY,
                            bt.unsafeWeek ? "Conditions trop agitées"
-                                         : "Pas de fenêtre >= 2h de jour");
-        drawCenteredTextFR(c, x + w / 2, cardY + 60, &InterRegular13px, G_DARK_GRAY,
+                                         : "Pas de fenêtre > 2h de jour");
+        drawCenteredTextFR(c, x + w / 2, cardY + 80, &InterRegular14px, G_DARK_GRAY,
                            "Voir détail complet sur la carte Bateau");
         return;
     }
@@ -643,30 +725,48 @@ void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16
     const int durMin = max(120, static_cast<int>(roundf((bt.endHour - bt.startHour) * 60.0f)));
     snprintf(durBuf, sizeof(durBuf), "%dh%02d", durMin / 60, durMin % 60);
 
-    ui::drawStarRating(c, x + 18, cardY + 20, 6, bt.stars > 0 ? bt.stars : 2, 3, G_BLACK);
-    drawTextFR(c, x + 62, cardY + 26, &InterRegular16px, G_BLACK, dayStr);
-    drawRightTextFR(c, x + w - 18, cardY + 26, &InterRegular16px, G_BLACK, winTxt);
+    ui::drawStarRating(c, x + 18, cardY + 22, 7, bt.stars > 0 ? bt.stars : 2, 3, G_BLACK);
+    drawTextFR(c, x + 68, cardY + 30, &InterRegular18px, G_BLACK, dayStr);
+    drawRightTextFR(c, x + w - 18, cardY + 30, &InterRegular18px, G_BLACK, winTxt);
 
-    char wxDesc[64], line2[84];
-    formatContextWeatherDesc(bt.maxWmo, weatherFresh, bt.avgWindKmh, bt.windDirOct, false,
-                             bt.avgWaveM, wxDesc, sizeof(wxDesc));
-    if (wxDesc[0] != '\0') {
-        snprintf(line2, sizeof(line2), "Durée %s · %s", durBuf, wxDesc);
+    char line2[84];
+    if (weatherFresh) {
+        if (bt.avgWindKmh > 0 && bt.avgWaveM >= 0.0f) {
+            snprintf(line2, sizeof(line2), "Durée %s · %u km/h · Houle %.1fm",
+                     durBuf, bt.avgWindKmh, bt.avgWaveM);
+        } else if (bt.avgWindKmh > 0) {
+            snprintf(line2, sizeof(line2), "Durée %s · Vent %u km/h",
+                     durBuf, bt.avgWindKmh);
+        } else if (bt.avgWaveM >= 0.0f) {
+            snprintf(line2, sizeof(line2), "Durée %s · Houle %.1fm",
+                     durBuf, bt.avgWaveM);
+        } else {
+            snprintf(line2, sizeof(line2), "Durée %s · %s",
+                     durBuf, wmoToFrenchLabel(bt.maxWmo));
+        }
     } else {
-        snprintf(line2, sizeof(line2), "Durée %s · Plage max de jour (hors-ligne)", durBuf);
+        snprintf(line2, sizeof(line2), "Durée %s · Hors-ligne", durBuf);
     }
-    const Gray2Font* f2 = (measureTextFR(&InterRegular14px, line2) <= (w - 36))
-                              ? &InterRegular14px
-                              : ((measureTextFR(&InterRegular13px, line2) <= (w - 36))
-                                     ? &InterRegular13px : &InterRegular11px);
-    drawTextFR(c, x + 18, cardY + 51, f2, G_DARK_GRAY, line2);
+    const int16_t maxLine2W = w - 36;
+    const Gray2Font* f2 = &InterRegular13px;
+    if (measureTextFR(&InterRegular16px, line2) <= maxLine2W) {
+        f2 = &InterRegular16px;
+    } else if (measureTextFR(&InterRegular14px, line2) <= maxLine2W) {
+        f2 = &InterRegular14px;
+    }
+    drawTextFR(c, x + 18, cardY + 62, f2, G_DARK_GRAY, line2);
 
     const char* quip = pickBoatQuip(bt, weatherFresh);
-    const Gray2Font* f3 = (measureTextFR(&InterRegular14px, quip) <= (w - 36))
-                              ? &InterRegular14px
-                              : ((measureTextFR(&InterRegular13px, quip) <= (w - 36))
-                                     ? &InterRegular13px : &InterRegular11px);
-    drawTextFR(c, x + 18, cardY + min<int16_t>(75, cardH - 9), f3, G_BLACK, quip);
+    const Gray2Font* fq = (measureTextFR(&InterRegular16px, quip) <= (w - 36))
+                              ? &InterRegular16px : &InterRegular14px;
+    char q1[64], q2[64];
+    const int nLines = wrapTwoLines(fq, w - 36, quip, q1, sizeof(q1), q2, sizeof(q2));
+    if (nLines <= 1) {
+        drawTextFR(c, x + 18, cardY + min<int16_t>(98, cardH - 12), fq, G_BLACK, q1);
+    } else {
+        drawTextFR(c, x + 18, cardY + 89, fq, G_BLACK, q1);
+        drawTextFR(c, x + 18, cardY + min<int16_t>(112, cardH - 10), fq, G_BLACK, q2);
+    }
 }
 
 void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
@@ -674,14 +774,7 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
     constexpr int16_t Y     = 48;
     constexpr int16_t W     = 328;
     constexpr int16_t Y_END = 474;
-    constexpr int16_t GAP   = 8;
-    constexpr int16_t BOAT_H  = 134;
-    constexpr int16_t COQUES_H = (Y_END - Y) - BOAT_H - GAP; // 284 px
-
-    // 1. Top Card: PÊCHE AUX COQUES (larger readable typography)
-    drawThickRoundRect(c, X, Y, W, COQUES_H, 9, G_BLACK, 2);
-    c.fillRoundRect(X + 2, Y + 2, W - 4, 26, 7, G_LIGHT_GRAY);
-    drawTextFR(c, X + 12, Y + 20, &InterBold14px, G_BLACK, "PÊCHE AUX COQUES");
+    constexpr int16_t GAP   = 10;
 
     const bool arsClosed  = (st.weather.arsLevel == 3);
     const bool arsWarn    = (st.weather.arsLevel == 2);
@@ -692,8 +785,19 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
                             (st.weather.waveHeightM >= COQUES_WAVE_ALERT_M);
     const bool hasAlert   = arsClosed || arsWarn || arsToleree || rainAlert || windAlert || waveAlert;
 
-    int16_t curY = Y + 34;
+    const int16_t COQUES_H = hasAlert ? 238 : 208;
+    const int16_t BOAT_H   = (Y_END - Y) - COQUES_H - GAP; // 178 with alert, 208 without
+
+    // 1. Top Card: PÊCHE AUX COQUES (single best outing of next 5 days, senior large print)
+    drawThickRoundRect(c, X, Y, W, COQUES_H, 9, G_BLACK, 2);
+    c.fillRoundRect(X + 2, Y + 2, W - 4, 28, 7, G_LIGHT_GRAY);
+    drawTextFR(c, X + 12, Y + 21, &InterBold16px, G_BLACK, "PÊCHE AUX COQUES");
+
+    int16_t curY = Y + 36;
     if (hasAlert) {
+        char arsNoSite[96] = {};
+        formatArsDetailForMain(st.weather.arsDetail, arsNoSite, sizeof(arsNoSite));
+
         char line1[64] = {};
         char line2[72] = {};
         bool isLightCard = false;
@@ -703,27 +807,22 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
             boxCol = G_BLACK;
             snprintf(line1, sizeof(line1), "PÊCHE INTERDITE");
             snprintf(line2, sizeof(line2), "%s",
-                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
-                                                       : "Arrêté préfectoral / sanitaire (ARS)");
+                     (arsNoSite[0] != '\0') ? arsNoSite : "Arrêté préfectoral / sanitaire");
         } else if (rainAlert) {
             snprintf(line1, sizeof(line1), "PÊCHE DÉCONSEILLÉE");
             snprintf(line2, sizeof(line2), "Attendre 48h après les fortes pluies");
         } else if (arsWarn) {
-            snprintf(line1, sizeof(line1), "PÊCHE DÉCONSEILLÉE · %s",
+            snprintf(line1, sizeof(line1), "PÊCHE DÉCONSEILLÉE");
+            snprintf(line2, sizeof(line2), "%s",
                      (st.weather.arsAdvice[0] != '\0') ? st.weather.arsAdvice
                                                        : "Cuisson indispensable");
-            snprintf(line2, sizeof(line2), "%s",
-                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
-                                                       : "Qualité sanitaire médiocre (ARS)");
         } else if (arsToleree) {
             isLightCard = true;
             boxCol      = G_LIGHT_GRAY;
-            snprintf(line1, sizeof(line1), "PÊCHE TOLÉRÉE · %s",
+            snprintf(line1, sizeof(line1), "PÊCHE TOLÉRÉE");
+            snprintf(line2, sizeof(line2), "%s",
                      (st.weather.arsAdvice[0] != '\0') ? st.weather.arsAdvice
                                                        : "Cuisson recommandée");
-            snprintf(line2, sizeof(line2), "%s",
-                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
-                                                       : "Qualité sanitaire moyenne (ARS)");
         } else if (windAlert) {
             snprintf(line1, sizeof(line1), "PRUDENCE : VENT FORT");
             snprintf(line2, sizeof(line2), "Rafales à %.0f km/h sur l'estran",
@@ -734,72 +833,78 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
                      st.weather.waveHeightM);
         }
 
-        constexpr int16_t boxH = 44;
+        constexpr int16_t boxH = 54;
         c.fillRoundRect(X + 10, curY, W - 20, boxH, 6, boxCol);
         if (isLightCard) {
             c.drawRoundRect(X + 10, curY, W - 20, boxH, 6, G_BLACK);
         }
         const uint8_t tCol = isLightCard ? G_BLACK : G_WHITE;
         const uint8_t dCol = isLightCard ? G_DARK_GRAY : G_LIGHT_GRAY;
-        const Gray2Font* f1 = (measureTextFR(&InterBold14px, line1) <= (W - 28)) ? &InterBold14px : &InterBold12px;
-        const Gray2Font* f2 = (measureTextFR(&InterRegular13px, line2) <= (W - 28)) ? &InterRegular13px : &InterRegular11px;
-        drawCenteredTextFR(c, X + W / 2, curY + 18, f1, tCol, line1);
-        drawCenteredTextFR(c, X + W / 2, curY + 36, f2, dCol, line2);
-        curY += boxH + 7;
+        const Gray2Font* f1 = (measureTextFR(&InterBold16px, line1) <= (W - 28))
+                                  ? &InterBold16px
+                                  : ((measureTextFR(&InterBold14px, line1) <= (W - 28))
+                                         ? &InterBold14px : &InterBold12px);
+        const Gray2Font* f2 = &InterRegular11px;
+        if (measureTextFR(&InterRegular16px, line2) <= (W - 28)) {
+            f2 = &InterRegular16px;
+        } else if (measureTextFR(&InterRegular14px, line2) <= (W - 28)) {
+            f2 = &InterRegular14px;
+        } else if (measureTextFR(&InterRegular13px, line2) <= (W - 28)) {
+            f2 = &InterRegular13px;
+        }
+        drawCenteredTextFR(c, X + W / 2, curY + 23, f1, tCol, line1);
+        drawCenteredTextFR(c, X + W / 2, curY + 45, f2, dCol, line2);
+        curY += boxH + 8;
     }
+
+    const int16_t cardH = (Y + COQUES_H - 10) - curY;
+    c.fillRoundRect(X + 10, curY, W - 20, cardH, 6, G_WHITE);
+    c.drawRoundRect(X + 10, curY, W - 20, cardH, 6, G_DARK_GRAY);
 
     const CoquesPlan& plan = st.tides.coques;
     if (plan.count == 0) {
-        drawCenteredTextFR(c, X + W / 2, curY + 60, &InterBold16px, G_BLACK,
+        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 - 4, &InterBold16px, G_BLACK,
                            "Aucun créneau optimal");
-        drawCenteredTextFR(c, X + W / 2, curY + 86, &InterRegular14px, G_DARK_GRAY,
+        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 + 24, &InterRegular14px, G_DARK_GRAY,
                            "Les coques font la grasse mat'");
     } else {
-        const int16_t availH = (Y + COQUES_H - 8) - curY;
-        const int16_t gap    = 7;
-        int count = min<int>(plan.count, 2);
-        if (plan.count >= 3 && availH >= 220) {
-            count = 3;
-        }
-        const int16_t cardH = (count > 0) ? min<int16_t>(92, (availH - (count - 1) * gap) / count) : 84;
+        const int bestIdx = (plan.bestIndex >= 0 && plan.bestIndex < plan.count) ? plan.bestIndex : 0;
+        const CoquesSlot& sl = plan.slots[bestIdx];
+
+        char dayTxt[20], depStr[8], rightTxt[24], bmStr[8], bmCoeffTxt[48];
+        formatSlotDayLabel(sl.dayIdx, sl.weekday, sl.day, dayTxt, sizeof(dayTxt));
+        formatFrenchHour(sl.depHour, depStr, sizeof(depStr));
+        formatFrenchHour(sl.bmHour, bmStr, sizeof(bmStr));
+        snprintf(rightTxt, sizeof(rightTxt), "Départ %s", depStr);
+        snprintf(bmCoeffTxt, sizeof(bmCoeffTxt), "Basse mer %s (%.1fm) · Coeff. %u",
+                 bmStr, sl.bmHeightM, sl.coeff);
 
         uint32_t usedQuipMask = 0;
-        for (int i = 0; i < count; ++i) {
-            const CoquesSlot& sl = plan.slots[i];
+        const char* quip = pickCoquesQuip(sl, usedQuipMask, weatherFresh);
 
-            char dayTxt[20], depStr[8], rightTxt[24], bmStr[8], bmCoeffTxt[48];
-            formatSlotDayLabel(sl.dayIdx, sl.weekday, sl.day, dayTxt, sizeof(dayTxt));
-            formatFrenchHour(sl.depHour, depStr, sizeof(depStr));
-            formatFrenchHour(sl.bmHour, bmStr, sizeof(bmStr));
-            snprintf(rightTxt, sizeof(rightTxt), "Départ %s", depStr);
-            snprintf(bmCoeffTxt, sizeof(bmCoeffTxt), "Basse mer %s (%.1fm) · Coeff. %u",
-                     bmStr, sl.bmHeightM, sl.coeff);
-            const char* quip = pickCoquesQuip(sl, usedQuipMask, weatherFresh);
+        ui::drawStarRating(c, X + 18, curY + 22, 7, sl.stars, 3, G_BLACK);
+        drawTextFR(c, X + 68, curY + 30, &InterRegular18px, G_BLACK, dayTxt);
+        drawRightTextFR(c, X + W - 18, curY + 30, &InterRegular18px, G_BLACK, rightTxt);
 
-            c.fillRoundRect(X + 10, curY, W - 20, cardH, 6, G_WHITE);
-            c.drawRoundRect(X + 10, curY, W - 20, cardH, 6, G_DARK_GRAY);
+        const Gray2Font* fBm = (measureTextFR(&InterRegular16px, bmCoeffTxt) <= (W - 36))
+                                   ? &InterRegular16px : &InterRegular14px;
+        drawTextFR(c, X + 18, curY + 62, fBm, G_DARK_GRAY, bmCoeffTxt);
 
-            // Equalized regular weight (InterRegular16px) so the 3-star icons carry the hierarchy
-            ui::drawStarRating(c, X + 18, curY + 20, 6, sl.stars, 3, G_BLACK);
-
-            drawTextFR(c, X + 62, curY + 26, &InterRegular16px, G_BLACK, dayTxt);
-            drawRightTextFR(c, X + W - 18, curY + 26, &InterRegular16px, G_BLACK, rightTxt);
-
-            drawTextFR(c, X + 18, curY + 51, &InterRegular13px, G_DARK_GRAY, bmCoeffTxt);
-            const Gray2Font* fQuip = (measureTextFR(&InterRegular14px, quip) <= (W - 36))
-                                         ? &InterRegular14px
-                                         : ((measureTextFR(&InterRegular13px, quip) <= (W - 36))
-                                                ? &InterRegular13px : &InterRegular11px);
-            drawTextFR(c, X + 18, curY + min<int16_t>(75, cardH - 9),
-                       fQuip, G_BLACK, quip);
-
-            curY += cardH + gap;
+        const Gray2Font* fQuip = (measureTextFR(&InterRegular16px, quip) <= (W - 36))
+                                     ? &InterRegular16px : &InterRegular14px;
+        char q1[64], q2[64];
+        const int nLines = wrapTwoLines(fQuip, W - 36, quip, q1, sizeof(q1), q2, sizeof(q2));
+        if (nLines <= 1) {
+            drawTextFR(c, X + 18, curY + min<int16_t>(98, cardH - 12), fQuip, G_BLACK, q1);
+        } else {
+            drawTextFR(c, X + 18, curY + 88, fQuip, G_BLACK, q1);
+            drawTextFR(c, X + 18, curY + min<int16_t>(111, cardH - 10), fQuip, G_BLACK, q2);
         }
     }
 
-    // 2. Bottom Card: SORTIE EN BATEAU (maximum safe range, Hobie removed from Main)
+    // 2. Bottom Card: SORTIE EN BATEAU (maximum safe range, matching large print)
     const int16_t boatY = Y + COQUES_H + GAP;
-    drawSortieBateauCard(c, X, boatY, W, Y_END - boatY, st.tides.portPouliguen, weatherFresh);
+    drawSortieBateauCard(c, X, boatY, W, BOAT_H, st.tides.portPouliguen, weatherFresh);
 }
 
 void renderViewDashboardMain(EpdGray4& epd, const DashboardState& st) {
@@ -942,8 +1047,8 @@ void renderViewCoques5d(EpdGray4& epd, const DashboardState& st) {
     const bool hasAlert     = arsClosed || arsWarn || arsToleree || rainAlert;
 
     drawTextFR(c, 16, 64, &InterBold16px, G_BLACK, "PÊCHE AUX COQUES");
-    drawRightTextFR(c, 784, 64, &InterRegular13px, G_DARK_GRAY,
-                    "De jour + Basse mer · Repas 12h-14h & pluie en malus");
+    drawRightTextFR(c, 784, 64, &InterRegular14px, G_DARK_GRAY,
+                    "Critères : sortie de jour, à basse mer");
 
     int16_t TY = 76;
     if (hasAlert) {
@@ -995,11 +1100,11 @@ void renderViewCoques5d(EpdGray4& epd, const DashboardState& st) {
                      st.weather.arsDetail);
             if (highEcoli) {
                 snprintf(alertLine2, sizeof(alertLine2),
-                         "E. coli : %u / 100g · laver à l'eau de mer, garder au frais (<= 10°C) et cuire",
+                         "E. coli : %u / 100g · laver à l'eau de mer, garder au frais (< 10°C) et cuire",
                          st.weather.arsEcoli);
             } else {
                 snprintf(alertLine2, sizeof(alertLine2),
-                         "Conseils ARS : laver à l'eau de mer, garder au frais (<= 10°C) et consommer < 24h");
+                         "Conseils ARS : laver à l'eau de mer, garder au frais (< 10°C) et consommer < 24h");
             }
         }
         c.fillRoundRect(16, 72, 768, 56, 6, bg);
@@ -1108,24 +1213,19 @@ void renderViewBoat5d(EpdGray4& epd, const DashboardState& st) {
     drawHeaderBar(c, st);
 
     const bool weatherFresh = isWeatherFresh(st);
-    const PortAccessInfo& port = st.tides.portPouliguen;
 
     drawTextFR(c, 16, 64, &InterBold16px, G_BLACK, "SORTIE EN BATEAU");
-    char portBadge[40];
-    snprintf(portBadge, sizeof(portBadge), "Port du Pouliguen : %s",
-             port.openNow ? "OUVERT" : "FERMÉ");
-    c.fillRoundRect(532, 46, 252, 23, 5, port.openNow ? G_BLACK : G_LIGHT_GRAY);
-    if (!port.openNow) c.drawRoundRect(532, 46, 252, 23, 5, G_BLACK);
-    drawCenteredTextFR(c, 658, 62, &InterBold14px, port.openNow ? G_WHITE : G_BLACK, portBadge);
-
-    drawTextFR(c, 16, 85, &InterRegular13px, G_DARK_GRAY,
-               "De jour + Port >= 2h (eau >= 3.1m, marge 30m)  ·  Vent <= 30 km/h, houle <= 1.2m");
+    const char* boatCrit =
+        "Critères : sortie de jour, port ouvert > 2h (eau > 3.1m, marge 30 min), vent < 30 km/h, houle < 1.2m";
+    const Gray2Font* bcf = (measureTextFR(&InterRegular13px, boatCrit) <= 594)
+                               ? &InterRegular13px : &InterRegular11px;
+    drawRightTextFR(c, 784, 64, bcf, G_DARK_GRAY, boatCrit);
 
     constexpr int16_t TX    = 16;
-    constexpr int16_t TY    = 94;
+    constexpr int16_t TY    = 76;
     constexpr int16_t TW    = 768;
     constexpr int16_t HDR_H = 28;
-    constexpr int16_t ROW_H = 70;
+    constexpr int16_t ROW_H = 74;
 
     c.fillRoundRect(TX, TY, TW, HDR_H, 5, G_BLACK);
     drawTextFR(c, TX + 10,  TY + 19, &InterBold14px, G_WHITE, "Jour");
@@ -1222,20 +1322,22 @@ void renderViewHobie5d(EpdGray4& epd, const DashboardState& st) {
 
     const bool weatherFresh = isWeatherFresh(st);
     drawTextFR(c, 16, 64, &InterBold16px, G_BLACK, "SORTIE EN HOBIE CAT");
-    drawRightTextFR(c, 784, 64, &InterRegular14px, G_DARK_GRAY, "Départ plage");
-    drawTextFR(c, 16, 85, &InterRegular13px, G_DARK_GRAY,
-               "De jour + eau >= 3.1m (>= 2h)  ·  Idéal : 12-26 km/h, houle <= 1.4m, hors 12h-14h");
+    const char* hobieCrit =
+        "Critères : sortie de jour + départ plage (eau > 3.1m), vent 10-28 km/h, houle < 1.4m";
+    const Gray2Font* hcf = (measureTextFR(&InterRegular13px, hobieCrit) <= 570)
+                               ? &InterRegular13px : &InterRegular11px;
+    drawRightTextFR(c, 784, 64, hcf, G_DARK_GRAY, hobieCrit);
 
     constexpr int16_t TX    = 16;
-    constexpr int16_t TY    = 94;
+    constexpr int16_t TY    = 76;
     constexpr int16_t TW    = 768;
     constexpr int16_t HDR_H = 28;
-    constexpr int16_t ROW_H = 70;
+    constexpr int16_t ROW_H = 74;
 
     c.fillRoundRect(TX, TY, TW, HDR_H, 5, G_BLACK);
     drawTextFR(c, TX + 10,  TY + 19, &InterBold14px, G_WHITE, "Jour");
     drawCenteredTextFR(c, TX + 158, TY + 19, &InterBold14px, G_WHITE, "Note");
-    drawCenteredTextFR(c, TX + 276, TY + 19, &InterBold14px, G_WHITE, "Plage eau >= 3.1m");
+    drawCenteredTextFR(c, TX + 276, TY + 19, &InterBold14px, G_WHITE, "Plage eau > 3.1m");
     drawCenteredTextFR(c, TX + 402, TY + 19, &InterBold14px, G_WHITE, "Vent");
     drawCenteredTextFR(c, TX + 482, TY + 19, &InterBold14px, G_WHITE, "Houle");
     drawTextFR(c, TX + 528, TY + 19, &InterBold14px, G_WHITE, "Météo & Avis");
@@ -1287,15 +1389,24 @@ void renderViewHobie5d(EpdGray4& epd, const DashboardState& st) {
                 txStart = TX + 558;
             }
             const char* avis = "Créneau possible";
-            if (hd.isBestDay)                                avis = "Meilleure sortie";
-            else if (hd.drawbackCode == DRAWBACK_HIGH_WAVE)  avis = "Houle > 1.4m";
-            else if (hd.drawbackCode == DRAWBACK_HIGH_WIND)  avis = "Vent > 35 km/h";
-            else if (hd.drawbackCode == DRAWBACK_HEAVY_RAIN) avis = "Pluie forte";
-            else if (hd.drawbackCode == DRAWBACK_LUNCH)      avis = "À l'heure du déjeuner";
-            else if (hd.drawbackCode == DRAWBACK_LIGHT_RAIN) avis = "Un peu de bruine";
-            else if (hd.drawbackCode == DRAWBACK_LOW_WIND)   avis = "Vent faible";
-            else if (weatherFresh && hd.avgWindKmh >= HOBIE_MIN_IDEAL_WIND_KMH &&
-                     hd.avgWindKmh <= HOBIE_MAX_IDEAL_WIND_KMH) avis = "Bonne brise idéale";
+            if (hd.isBestDay) {
+                avis = hd.lunchOverlap ? "Meilleure (déjeuner)" : "Meilleure sortie";
+            } else if (hd.drawbackCode == DRAWBACK_HIGH_WAVE) {
+                avis = "Houle > 1.4m";
+            } else if (hd.drawbackCode == DRAWBACK_HIGH_WIND) {
+                avis = "Vent > 28 km/h";
+            } else if (hd.drawbackCode == DRAWBACK_LOW_WIND) {
+                avis = "Vent < 10 km/h";
+            } else if (hd.drawbackCode == DRAWBACK_HEAVY_RAIN) {
+                avis = "Pluie forte";
+            } else if (hd.drawbackCode == DRAWBACK_LUNCH) {
+                avis = "À l'heure du déjeuner";
+            } else if (hd.drawbackCode == DRAWBACK_LIGHT_RAIN) {
+                avis = "Un peu de bruine";
+            } else if (weatherFresh && hd.avgWindKmh >= HOBIE_MIN_IDEAL_WIND_KMH &&
+                       hd.avgWindKmh <= HOBIE_MAX_IDEAL_WIND_KMH) {
+                avis = "Bonne brise idéale";
+            }
 
             drawTextFR(c, txStart, mid - 8, hd.eligible ? &InterBold14px : &InterRegular14px,
                        hd.eligible ? G_BLACK : G_DARK_GRAY, avis);
@@ -1305,7 +1416,7 @@ void renderViewHobie5d(EpdGray4& epd, const DashboardState& st) {
             drawCenteredTextFR(c, TX + 276, mid, &InterRegular14px, G_DARK_GRAY, "—");
             drawCenteredTextFR(c, TX + 402, mid, &InterRegular14px, G_DARK_GRAY, windTxt);
             drawCenteredTextFR(c, TX + 482, mid, &InterRegular14px, G_DARK_GRAY, waveTxt);
-            drawTextFR(c, TX + 528, mid, &InterRegular13px, G_DARK_GRAY, "Eau >= 3.1m < 2h de jour");
+            drawTextFR(c, TX + 528, mid, &InterRegular13px, G_DARK_GRAY, "Eau > 3.1m < 2h de jour");
         }
     }
 }
@@ -1316,9 +1427,12 @@ void renderViewSettings(EpdGray4& epd, const DashboardState& st) {
     drawHeaderBar(c, st);
 
     drawTextFR(c, 16, 65, &InterBold16px, G_BLACK, "RÉGLAGES");
-    char verHdr[48];
-    snprintf(verHdr, sizeof(verHdr), "%s · v%s", BRAND_NAME, FW_VERSION);
-    drawRightTextFR(c, 784, 65, &InterRegular14px, G_DARK_GRAY, verHdr);
+    char dateBuf[24], verHdr[72];
+    formatBuildDateFR(dateBuf, sizeof(dateBuf));
+    snprintf(verHdr, sizeof(verHdr), "%s · v%s (%s)", BRAND_NAME, FW_VERSION, dateBuf);
+    const Gray2Font* vf = (measureTextFR(&InterRegular14px, verHdr) <= 580)
+                              ? &InterRegular14px : &InterRegular13px;
+    drawRightTextFR(c, 784, 65, vf, G_DARK_GRAY, verHdr);
 
     // Left Card: Device & Sync Status + Read-only water heights
     constexpr int16_t LX = 16, LY = 78, LW = 320, LH = 392;
@@ -1381,8 +1495,8 @@ void renderViewSettings(EpdGray4& epd, const DashboardState& st) {
 
     // Read-only water height thresholds
     char portMinTxt[44], hobieMinTxt[44];
-    snprintf(portMinTxt, sizeof(portMinTxt), "Port du Pouliguen : >= %.2f m", PORT_POULIGUEN_MIN_HEIGHT_M);
-    snprintf(hobieMinTxt, sizeof(hobieMinTxt), "Hobie Cat (plage) : >= %.2f m", HOBIE_MIN_HEIGHT_M);
+    snprintf(portMinTxt, sizeof(portMinTxt), "Port du Pouliguen : > %.2f m", PORT_POULIGUEN_MIN_HEIGHT_M);
+    snprintf(hobieMinTxt, sizeof(hobieMinTxt), "Hobie Cat (plage) : > %.2f m", HOBIE_MIN_HEIGHT_M);
     drawTextFR(c, LX + 14, LY + 302, &InterBold14px, G_DARK_GRAY, "Hauteurs d'eau requises");
     drawTextFR(c, LX + 14, LY + 324, &InterRegular14px, G_BLACK, portMinTxt);
     drawTextFR(c, LX + 14, LY + 345, &InterRegular14px, G_BLACK, hobieMinTxt);

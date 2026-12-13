@@ -63,8 +63,10 @@ FONT_SPECS = [
     ("InterBold14px",    15, 14, 700, 19),
     ("InterRegular16px", 17, 16, 500, 21),
     ("InterBold16px",    17, 16, 700, 21),
+    ("InterRegular18px", 19, 18, 500, 23),
     ("InterBold18px",    19, 18, 700, 23),
     ("InterBold24px",    26, 24, 800, 32),
+    ("InterBold28px",    30, 28, 800, 36),
 ]
 
 

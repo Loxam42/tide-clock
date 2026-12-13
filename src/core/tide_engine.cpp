@@ -873,9 +873,12 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                     if (avgWave >= 0.0f && avgWave > HOBIE_MAX_SAFE_WAVE_M) {
                         unsafeCond = true;
                         drawback   = DRAWBACK_HIGH_WAVE;
-                    } else if (avgWind > HOBIE_MAX_SAFE_WIND_KMH) {
+                    } else if (avgWind > HOBIE_MAX_WIND_KMH) {
                         unsafeCond = true;
                         drawback   = DRAWBACK_HIGH_WIND;
+                    } else if (avgWind < HOBIE_MIN_WIND_KMH) {
+                        unsafeCond = true;
+                        drawback   = DRAWBACK_LOW_WIND;
                     } else if (maxWmo >= 63) {
                         unsafeCond = true;
                         drawback   = DRAWBACK_HEAVY_RAIN;
@@ -888,16 +891,14 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                     if (hitsLunch) --s;
                     if (!isDry)    --s;
                     if (weatherFresh) {
-                        if (avgWind < 8 || avgWind > 28) --s;
-                        if (avgWave > 1.2f && s > 1)     --s;
+                        if (avgWave > 1.2f && s > 1) --s;
                     } else if (durH < 3.0f) {
                         --s;
                     }
                     stars = static_cast<uint8_t>(constrain(s, 1, 3));
 
-                    if (hitsLunch)                        drawback = DRAWBACK_LUNCH;
-                    else if (!isDry)                      drawback = DRAWBACK_LIGHT_RAIN;
-                    else if (weatherFresh && avgWind < 8) drawback = DRAWBACK_LOW_WIND;
+                    if (hitsLunch)       drawback = DRAWBACK_LUNCH;
+                    else if (!isDry)     drawback = DRAWBACK_LIGHT_RAIN;
                 }
 
                 float detSc = (!unsafeCond ? 120.0f : 0.0f) +
@@ -946,47 +947,44 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
 
                 const bool unsafeCond = weatherFresh &&
                     ((avgWave >= 0.0f && avgWave > HOBIE_MAX_SAFE_WAVE_M) ||
-                     avgWind > HOBIE_MAX_SAFE_WIND_KMH ||
+                     avgWind < HOBIE_MIN_WIND_KMH ||
+                     avgWind > HOBIE_MAX_WIND_KMH ||
                      maxWmo >= 63);
 
-                if (!hitsLunch) {
-                    hadAnyTideWindow = true;
-                    if (!unsafeCond) {
-                        float score = (isDry ? 65.0f : 0.0f)
-                                    + ((weatherFresh && maxWmo <= 2) ? 18.0f : 0.0f)
-                                    + fminf(durH - HOBIE_MIN_TOUR_HOURS, 4.0f) * 6.0f
-                                    + minH * 2.0f
-                                    - static_cast<float>(dIdx) * 1.2f;
-                        if (weatherFresh && avgWind > 0) {
-                            if (avgWind >= HOBIE_MIN_IDEAL_WIND_KMH &&
-                                avgWind <= HOBIE_MAX_IDEAL_WIND_KMH) score += 26.0f;
-                            else if (avgWind >= 8 && avgWind < HOBIE_MIN_IDEAL_WIND_KMH) score += 12.0f;
-                            else if (avgWind > HOBIE_MAX_IDEAL_WIND_KMH && avgWind <= 32) score += 8.0f;
-                            else if (avgWind < 8) score -= 6.0f;
-                            else score -= 10.0f;
-                        }
-                        if (weatherFresh && avgWave >= 0.0f) {
-                            if (avgWave <= 0.9f) score += 12.0f;
-                            else if (avgWave <= 1.2f) score += 4.0f;
-                            else score -= 8.0f;
-                        }
-                        if (!best.valid || score > bestMainScore) {
-                            bestMainScore   = score;
-                            best.dayIdx     = static_cast<uint8_t>(dIdx);
-                            best.month      = d.month;
-                            best.day        = d.day;
-                            best.weekday    = d.weekday;
-                            best.startHour  = rStart;
-                            best.endHour    = rEnd;
-                            best.pmHour     = 0.0f;
-                            best.minHeightM = minH;
-                            best.avgWindKmh = avgWind;
-                            best.windDirOct = wDirOct;
-                            best.avgWaveM   = avgWave;
-                            best.maxWmo     = maxWmo;
-                            best.dryWeather = isDry;
-                            best.valid      = true;
-                        }
+                hadAnyTideWindow = true;
+                if (!unsafeCond) {
+                    float score = (isDry ? 65.0f : 0.0f)
+                                + ((weatherFresh && maxWmo <= 2) ? 18.0f : 0.0f)
+                                + (hitsLunch ? -15.0f : 0.0f)
+                                + fminf(durH - HOBIE_MIN_TOUR_HOURS, 4.0f) * 6.0f
+                                + minH * 2.0f
+                                - static_cast<float>(dIdx) * 1.2f;
+                    if (weatherFresh && avgWind > 0) {
+                        if (avgWind >= HOBIE_MIN_IDEAL_WIND_KMH &&
+                            avgWind <= HOBIE_MAX_IDEAL_WIND_KMH) score += 26.0f;
+                        else score += 12.0f;
+                    }
+                    if (weatherFresh && avgWave >= 0.0f) {
+                        if (avgWave <= 0.9f) score += 12.0f;
+                        else if (avgWave <= 1.2f) score += 4.0f;
+                        else score -= 8.0f;
+                    }
+                    if (!best.valid || score > bestMainScore) {
+                        bestMainScore   = score;
+                        best.dayIdx     = static_cast<uint8_t>(dIdx);
+                        best.month      = d.month;
+                        best.day        = d.day;
+                        best.weekday    = d.weekday;
+                        best.startHour  = rStart;
+                        best.endHour    = rEnd;
+                        best.pmHour     = 0.0f;
+                        best.minHeightM = minH;
+                        best.avgWindKmh = avgWind;
+                        best.windDirOct = wDirOct;
+                        best.avgWaveM   = avgWave;
+                        best.maxWmo     = maxWmo;
+                        best.dryWeather = isDry;
+                        best.valid      = true;
                     }
                 }
             }
