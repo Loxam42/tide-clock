@@ -787,6 +787,7 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
 
     float bestMainScore = -99999.0f;
     bool hadAnyTideWindow = false;
+    constexpr float thr = HOBIE_MIN_HEIGHT_M;
 
     for (int dIdx = 0; dIdx < ACTIVITY_PLAN_DAYS; ++dIdx) {
         const CompactTideDayMeta& d = snap.days[dIdx];
@@ -800,38 +801,71 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
         hd.drawbackCode = DRAWBACK_NO_DAYLIGHT;
 
         const float minFutureStart = (dIdx == 0)
-                                         ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.5f)
+                                         ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.25f)
                                          : d.sunriseLocalH;
 
-        bool  hasDetailPick  = false;
+        // Extract continuous intervals [openH, closeH] where tide height >= HOBIE_MIN_HEIGHT_M (3.10m)
+        constexpr int STEPS = TIDE_SAMPLES_PER_DAY;
+        PortAccessWindow wins[3] = {};
+        uint8_t winCount = 0;
+        bool inWin = (approxDayHeight(snap, dIdx, 0.0f) >= thr);
+        PortAccessWindow cur = {};
+        if (inWin) {
+            cur.openHour             = 0.0f;
+            cur.startsBeforeMidnight = true;
+        }
+        for (int i = 0; i < STEPS; ++i) {
+            const float hr0 = static_cast<float>(i) * (24.0f / STEPS);
+            const float hr1 = static_cast<float>(i + 1) * (24.0f / STEPS);
+            const float h0  = approxDayHeight(snap, dIdx, hr0);
+            const float h1  = approxDayHeight(snap, dIdx, hr1);
+            if (!inWin && h0 < thr && h1 >= thr) {
+                const float frac = (thr - h0) / fmaxf(0.0001f, h1 - h0);
+                cur = {};
+                cur.openHour = hr0 + frac * (24.0f / STEPS);
+                inWin = true;
+            } else if (inWin && h0 >= thr && h1 < thr) {
+                const float frac = (h0 - thr) / fmaxf(0.0001f, h0 - h1);
+                cur.closeHour = hr0 + frac * (24.0f / STEPS);
+                if (winCount < 3) wins[winCount++] = cur;
+                inWin = false;
+            }
+        }
+        if (inWin && winCount < 3) {
+            cur.closeHour         = 24.0f;
+            cur.endsAfterMidnight = true;
+            wins[winCount++] = cur;
+        }
+
+        bool  hasDetailPick   = false;
         float bestDetailScore = -99999.0f;
 
-        for (int e = 0; e < d.numEvents; ++e) {
-            const CompactTideEvent& ev = d.events[e];
-            if (!ev.isHigh) continue;
+        for (uint8_t wIdx = 0; wIdx < winCount; ++wIdx) {
+            const float openH  = wins[wIdx].openHour;
+            const float closeH = wins[wIdx].closeHour;
 
-            // Scan 2h windows centered around Pleine Mer [pm - 1.5h .. pm - 0.5h]
-            for (float offset = -1.5f; offset <= -0.49f; offset += 0.25f) {
-                const float tStart = roundTo5Min(ev.localHour + offset);
-                const float tEnd   = tStart + 2.0f;
-
-                // Strict condition: NEVER outside daylight!
-                if (tStart < d.sunriseLocalH || tEnd > d.sunsetLocalH) continue;
-
-                const float hStart = approxDayHeight(snap, dIdx, tStart);
-                const float hEnd   = approxDayHeight(snap, dIdx, tEnd);
-                const float minH   = fminf(hStart, hEnd);
-
-                // Strict tide condition: high enough at departure & return to launch from beach
-                if (minH < (ev.heightM - 0.70f)) continue;
-
-                const uint8_t maxWmo  = outingMaxWmo(dIdx, tStart, tEnd, weather, weatherFresh);
-                const uint8_t avgWind = outingAvgWindKmh(dIdx, tStart, tEnd, weather, weatherFresh);
-                const uint8_t wDirOct = outingDominantWindDir(dIdx, tStart, tEnd, weather, weatherFresh);
-                const float   avgWave = outingAvgWaveM(dIdx, tStart, tEnd, weather, weatherFresh);
+            // Strict condition: NEVER outside daylight! Continuous height >= 3.10m for >= 2h
+            const float fullStart = fmaxf(openH, d.sunriseLocalH);
+            const float fullEnd   = fminf(closeH, d.sunsetLocalH);
+            if ((fullEnd - fullStart) >= HOBIE_MIN_TOUR_HOURS) {
+                float rStart = ceilTo5Min(fullStart);
+                float rEnd   = floorTo5Min(fullEnd);
+                if ((rEnd - rStart) < (HOBIE_MIN_TOUR_HOURS - 0.05f)) {
+                    rStart = roundTo5Min(fullStart);
+                    rEnd   = roundTo5Min(fullEnd);
+                }
+                const float durH      = rEnd - rStart;
+                const float minH      = fminf(approxDayHeight(snap, dIdx, rStart),
+                                              approxDayHeight(snap, dIdx, rEnd));
+                const uint8_t maxWmo  = outingMaxWmo(dIdx, rStart, rEnd, weather, weatherFresh);
+                const uint8_t avgWind = outingAvgWindKmh(dIdx, rStart, rEnd, weather, weatherFresh);
+                const uint8_t wDirOct = outingDominantWindDir(dIdx, rStart, rEnd, weather, weatherFresh);
+                const float   avgWave = outingAvgWaveM(dIdx, rStart, rEnd, weather, weatherFresh);
                 const bool    isDry   = !isRainyWmo(maxWmo);
-                const bool hitsLunch  = (tStart < COQUES_LUNCH_END_H && tEnd > COQUES_LUNCH_START_H);
-                const bool passedToday = (dIdx == 0 && tEnd < snap.nowLocalHour);
+                const bool fitsMorning = ((fminf(rEnd, COQUES_LUNCH_START_H) - rStart) >= HOBIE_MIN_TOUR_HOURS);
+                const bool fitsAfter   = ((rEnd - fmaxf(rStart, COQUES_LUNCH_END_H)) >= HOBIE_MIN_TOUR_HOURS);
+                const bool hitsLunch   = !fitsMorning && !fitsAfter;
+                const bool passedToday = (dIdx == 0 && rEnd < snap.nowLocalHour);
 
                 bool unsafeCond = false;
                 uint8_t drawback = DRAWBACK_NONE;
@@ -856,28 +890,27 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                     if (weatherFresh) {
                         if (avgWind < 8 || avgWind > 28) --s;
                         if (avgWave > 1.2f && s > 1)     --s;
-                    } else if (minH < 4.3f) {
+                    } else if (durH < 3.0f) {
                         --s;
                     }
                     stars = static_cast<uint8_t>(constrain(s, 1, 3));
 
-                    if (hitsLunch)                     drawback = DRAWBACK_LUNCH;
-                    else if (!isDry)                   drawback = DRAWBACK_LIGHT_RAIN;
+                    if (hitsLunch)                        drawback = DRAWBACK_LUNCH;
+                    else if (!isDry)                      drawback = DRAWBACK_LIGHT_RAIN;
                     else if (weatherFresh && avgWind < 8) drawback = DRAWBACK_LOW_WIND;
                 }
 
-                // Detail card picks highest-quality daylight window (safe > no lunch > higher minH)
                 float detSc = (!unsafeCond ? 120.0f : 0.0f) +
                               static_cast<float>(stars) * 18.0f +
                               (!hitsLunch ? 25.0f : 0.0f) +
-                              minH * 3.0f;
+                              durH * 4.0f;
                 if (!hasDetailPick || detSc > bestDetailScore) {
                     hasDetailPick    = true;
                     bestDetailScore  = detSc;
                     hd.stars         = stars;
-                    hd.pmHour        = ev.localHour;
-                    hd.startHour     = tStart;
-                    hd.endHour       = tEnd;
+                    hd.pmHour        = 0.0f;
+                    hd.startHour     = rStart;
+                    hd.endHour       = rEnd;
                     hd.minHeightM    = minH;
                     hd.avgWindKmh    = avgWind;
                     hd.windDirOct    = wDirOct;
@@ -888,13 +921,41 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                     hd.alreadyPassed = passedToday;
                     hd.eligible      = !unsafeCond;
                 }
+            }
 
-                if (tStart >= minFutureStart && !hitsLunch) {
+            // Future window for best Main-screen pick
+            const float futStart = fmaxf(openH, minFutureStart);
+            if ((fullEnd - futStart) >= HOBIE_MIN_TOUR_HOURS) {
+                float rStart = ceilTo5Min(futStart);
+                float rEnd   = floorTo5Min(fullEnd);
+                if ((rEnd - rStart) < (HOBIE_MIN_TOUR_HOURS - 0.05f)) {
+                    rStart = roundTo5Min(futStart);
+                    rEnd   = roundTo5Min(fullEnd);
+                }
+                const float durH      = rEnd - rStart;
+                const float minH      = fminf(approxDayHeight(snap, dIdx, rStart),
+                                              approxDayHeight(snap, dIdx, rEnd));
+                const uint8_t maxWmo  = outingMaxWmo(dIdx, rStart, rEnd, weather, weatherFresh);
+                const uint8_t avgWind = outingAvgWindKmh(dIdx, rStart, rEnd, weather, weatherFresh);
+                const uint8_t wDirOct = outingDominantWindDir(dIdx, rStart, rEnd, weather, weatherFresh);
+                const float   avgWave = outingAvgWaveM(dIdx, rStart, rEnd, weather, weatherFresh);
+                const bool    isDry   = !isRainyWmo(maxWmo);
+                const bool fitsMorning = ((fminf(rEnd, COQUES_LUNCH_START_H) - rStart) >= HOBIE_MIN_TOUR_HOURS);
+                const bool fitsAfter   = ((rEnd - fmaxf(rStart, COQUES_LUNCH_END_H)) >= HOBIE_MIN_TOUR_HOURS);
+                const bool hitsLunch   = !fitsMorning && !fitsAfter;
+
+                const bool unsafeCond = weatherFresh &&
+                    ((avgWave >= 0.0f && avgWave > HOBIE_MAX_SAFE_WAVE_M) ||
+                     avgWind > HOBIE_MAX_SAFE_WIND_KMH ||
+                     maxWmo >= 63);
+
+                if (!hitsLunch) {
                     hadAnyTideWindow = true;
                     if (!unsafeCond) {
                         float score = (isDry ? 65.0f : 0.0f)
                                     + ((weatherFresh && maxWmo <= 2) ? 18.0f : 0.0f)
-                                    + minH * 3.5f
+                                    + fminf(durH - HOBIE_MIN_TOUR_HOURS, 4.0f) * 6.0f
+                                    + minH * 2.0f
                                     - static_cast<float>(dIdx) * 1.2f;
                         if (weatherFresh && avgWind > 0) {
                             if (avgWind >= HOBIE_MIN_IDEAL_WIND_KMH &&
@@ -915,9 +976,9 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                             best.month      = d.month;
                             best.day        = d.day;
                             best.weekday    = d.weekday;
-                            best.startHour  = tStart;
-                            best.endHour    = tEnd;
-                            best.pmHour     = ev.localHour;
+                            best.startHour  = rStart;
+                            best.endHour    = rEnd;
+                            best.pmHour     = 0.0f;
                             best.minHeightM = minH;
                             best.avgWindKmh = avgWind;
                             best.windDirOct = wDirOct;
@@ -929,6 +990,13 @@ static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather
                     }
                 }
             }
+        }
+
+        if (!hasDetailPick && weatherFresh) {
+            hd.avgWindKmh = outingAvgWindKmh(dIdx, 10.0f, 16.0f, weather, weatherFresh);
+            hd.windDirOct = outingDominantWindDir(dIdx, 10.0f, 16.0f, weather, weatherFresh);
+            hd.avgWaveM   = outingAvgWaveM(dIdx, 10.0f, 16.0f, weather, weatherFresh);
+            hd.maxWmo     = outingMaxWmo(dIdx, 10.0f, 16.0f, weather, weatherFresh);
         }
     }
 

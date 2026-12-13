@@ -69,10 +69,10 @@ constexpr float   COQUES_WAVE_ALERT_M         = 2.0f;
 constexpr float   COQUES_CHIME_MIN_H          = 7.5f;  // Only play audio cue 07h30..20h00
 constexpr float   COQUES_CHIME_MAX_H          = 20.0f;
 
-// Port de La Baule - Le Pouliguen small boat access (sill at +1.60m above SHOM chart datum;
-// small recreational boat ~0.7-1.0m draft requires >= +2.60m water height)
+// Port de La Baule - Le Pouliguen official access (Loire-Atlantique Nautisme:
+// sill at +1.60m, official indicative marine access datum >= +3.10m / 1.50m water)
 constexpr float PORT_POULIGUEN_SILL_M       = 1.60f;
-constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 2.60f;
+constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 3.10f;
 
 // 5-day outing planners: Sea-state & wind separation (Boat vs. Hobie Cat)
 constexpr int     ACTIVITY_PLAN_DAYS        = 5;     // Coques, Boat & Hobie Cat: next 5 days
@@ -85,3 +85,5 @@ constexpr uint8_t HOBIE_MIN_IDEAL_WIND_KMH  = 12;    // Sweet spot: 12..26 km/h 
 constexpr uint8_t HOBIE_MAX_IDEAL_WIND_KMH  = 26;
 constexpr uint8_t HOBIE_MAX_SAFE_WIND_KMH   = 35;    // Unsafe above 35 km/h
 constexpr float   HOBIE_MAX_SAFE_WAVE_M     = 1.4f;  // Heavy swell limit for beach launch
+constexpr float   HOBIE_MIN_HEIGHT_M        = 3.10f; // Water >= 3.10m for beach launch/return
+constexpr float   HOBIE_MIN_TOUR_HOURS      = 2.0f;  // Minimum 2h continuous daylight window
