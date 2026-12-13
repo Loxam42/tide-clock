@@ -76,6 +76,8 @@ constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 2.60f;
 
 // 5-day outing planners: Sea-state & wind separation (Boat vs. Hobie Cat)
 constexpr int     ACTIVITY_PLAN_DAYS        = 5;     // Coques, Boat & Hobie Cat: next 5 days
+constexpr float   BOAT_MIN_TOUR_HOURS       = 2.0f;  // Boat tour minimum 2h
+constexpr float   BOAT_PORT_BUFFER_HOURS    = 0.5f;  // Always apply 30 min safety buffer before port close
 constexpr float   BOAT_MAX_SAFE_WAVE_M      = 1.2f;  // Avoid choppy swell > 1.2m
 constexpr uint8_t BOAT_CALM_WIND_KMH        = 16;    // Ideal calm wind for small motorboat
 constexpr uint8_t BOAT_MAX_SAFE_WIND_KMH    = 30;    // Too choppy above 30 km/h

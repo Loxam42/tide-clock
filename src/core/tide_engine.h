@@ -60,7 +60,8 @@ struct BoatTourSlot {
     uint8_t day;
     uint8_t weekday;
     float   startHour;
-    float   endHour;   // Longest safe contiguous window >= 3h within daylight & tide limits
+    float   endHour;   // Longest safe contiguous window >= 2h within daylight & 30m buffered port limits
+    uint8_t stars;     // 1..3 stars rating duration + sea state
     uint8_t avgWindKmh;
     uint8_t windDirOct; // 0..7 (N..NO), 255=unknown
     float   avgWaveM;   // Average swell height (m), or < 0 if unknown
@@ -110,7 +111,7 @@ enum OutingDrawback : uint8_t {
     DRAWBACK_HIGH_WAVE     = 5, // Houle excessive -> Don't sign
     DRAWBACK_LOW_WIND      = 6, // Vent très faible (Hobie Cat)
     DRAWBACK_NO_DAYLIGHT   = 7, // Strict: aucune fenêtre de jour
-    DRAWBACK_PORT_TOO_SHORT = 8 // Strict: port ouvert < 3h de jour
+    DRAWBACK_PORT_TOO_SHORT = 8 // Strict: port ouvert < 2h de jour (avec marge 30 min)
 };
 
 struct CoquesDayDetail {

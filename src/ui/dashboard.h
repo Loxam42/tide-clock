@@ -28,7 +28,8 @@ struct DashboardState {
 
     // Settings screen state
     bool           settingsEntered;
-    uint8_t        settingsCursor;      // 0=Sync, 1=Config Wi-Fi, 2=Forget Wi-Fi, 3=Home
+    uint8_t        settingsCursor;      // 0=Sync, 1=Toggle Chime, 2=Test Chime, 3=Config Wi-Fi, 4=Forget, 5=Home
+    bool           chimeEnabled;
     char           savedWifiSsid[36];
     char           settingsNotice[64];
     time_t         lastOtaCheckUtc;

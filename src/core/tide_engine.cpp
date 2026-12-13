@@ -508,6 +508,19 @@ static float approxDayHeight(const TideSnapshot& snap, int dIdx, float localHour
     return pts[n - 1].m;
 }
 
+static uint8_t computeBoatStars(float durH, bool weatherFresh, bool isDry,
+                                uint8_t avgWind, float avgWave) {
+    int s = (durH >= 3.5f) ? 3 : ((durH > 2.52f) ? 2 : 1);
+    if (weatherFresh) {
+        if (!isDry) {
+            --s;
+        } else if (avgWind <= BOAT_CALM_WIND_KMH && (avgWave < 0.0f || avgWave <= 1.0f)) {
+            ++s;
+        }
+    }
+    return static_cast<uint8_t>(constrain(s, 1, 3));
+}
+
 static bool findLongestSafeBoatSubrange(int dayIdx, float winStart, float winEnd,
                                         const WeatherCache* weather, bool weatherFresh,
                                         float& outStart, float& outEnd, uint8_t& outFailReason) {
@@ -515,11 +528,11 @@ static bool findLongestSafeBoatSubrange(int dayIdx, float winStart, float winEnd
     if (!weatherFresh || !weather) {
         outStart = ceilTo5Min(winStart);
         outEnd   = floorTo5Min(winEnd);
-        if ((outEnd - outStart) < 2.95f) {
+        if ((outEnd - outStart) < (BOAT_MIN_TOUR_HOURS - 0.05f)) {
             outStart = (winStart - roundTo5Min(winStart) <= 0.045f) ? roundTo5Min(winStart) : ceilTo5Min(winStart);
             outEnd   = (roundTo5Min(winEnd) - winEnd <= 0.045f) ? roundTo5Min(winEnd) : floorTo5Min(winEnd);
         }
-        return (outEnd - outStart) >= 2.95f;
+        return (outEnd - outStart) >= (BOAT_MIN_TOUR_HOURS - 0.05f);
     }
 
     constexpr float kStep = 0.25f;
@@ -552,16 +565,16 @@ static bool findLongestSafeBoatSubrange(int dayIdx, float winStart, float winEnd
         }
     }
 
-    if (bestRunStartIdx >= 0 && (static_cast<float>(bestRun) * kStep) >= 3.0f) {
+    if (bestRunStartIdx >= 0 && (static_cast<float>(bestRun) * kStep) >= BOAT_MIN_TOUR_HOURS) {
         const float rawS = winStart + static_cast<float>(bestRunStartIdx) * kStep;
         const float rawE = rawS + static_cast<float>(bestRun) * kStep;
         outStart = ceilTo5Min(rawS);
         outEnd   = floorTo5Min(rawE);
-        if ((outEnd - outStart) < 2.95f) {
+        if ((outEnd - outStart) < (BOAT_MIN_TOUR_HOURS - 0.05f)) {
             outStart = (winStart - roundTo5Min(winStart) <= 0.045f) ? roundTo5Min(winStart) : ceilTo5Min(winStart);
             outEnd   = (roundTo5Min(winEnd) - winEnd <= 0.045f) ? roundTo5Min(winEnd) : floorTo5Min(winEnd);
         }
-        return (outEnd - outStart) >= 2.95f;
+        return (outEnd - outStart) >= (BOAT_MIN_TOUR_HOURS - 0.05f);
     }
 
     if (waveBad >= windBad && waveBad >= rainBad && waveBad > 0)      outFailReason = DRAWBACK_HIGH_WAVE;
@@ -635,14 +648,11 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                     pw.endsAfterMidnight    = endsAtMid;
                 }
 
-                // 1. Detail Card evaluation: full day from sunrise (strict: daylight + port open >= 3h)
-                const float fullStart = fmaxf(openH, d.sunriseLocalH);
-                const float rawEnd    = fminf(closeH, d.sunsetLocalH);
-                if ((rawEnd - fullStart) >= 3.0f) {
-                    const float bufferedClose = closeH - 0.5f;
-                    float tideMaxEnd = fminf(d.sunsetLocalH, fmaxf(fullStart + 3.0f, bufferedClose));
-                    tideMaxEnd = fminf(tideMaxEnd, rawEnd);
-
+                // 1. Detail Card evaluation: full day from sunrise (strict: daylight + port open >= 2h with 30m buffer)
+                const float fullStart     = fmaxf(openH, d.sunriseLocalH);
+                const float bufferedClose = endsAtMid ? 24.0f : (closeH - BOAT_PORT_BUFFER_HOURS);
+                const float tideMaxEnd    = fminf(d.sunsetLocalH, bufferedClose);
+                if ((tideMaxEnd - fullStart) >= BOAT_MIN_TOUR_HOURS) {
                     float rStart = 0.0f, rEnd = 0.0f;
                     uint8_t failReason = DRAWBACK_NONE;
                     const bool safeFound = findLongestSafeBoatSubrange(
@@ -651,7 +661,7 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                     if (!safeFound) {
                         rStart = ceilTo5Min(fullStart);
                         rEnd   = floorTo5Min(tideMaxEnd);
-                        if ((rEnd - rStart) < 2.95f) {
+                        if ((rEnd - rStart) < (BOAT_MIN_TOUR_HOURS - 0.05f)) {
                             rStart = roundTo5Min(fullStart);
                             rEnd   = roundTo5Min(tideMaxEnd);
                         }
@@ -667,18 +677,9 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                     uint8_t stars = 0;
                     uint8_t drawback = DRAWBACK_NONE;
                     if (safeFound) {
-                        if (!weatherFresh) {
-                            stars = (durH >= 4.0f) ? 3 : 2;
-                        } else {
-                            if (isDry && maxWmo <= 2 && avgWind <= BOAT_CALM_WIND_KMH &&
-                                (avgWave < 0.0f || avgWave <= 0.8f)) {
-                                stars = 3;
-                            } else if (isDry && avgWind <= 24 && (avgWave < 0.0f || avgWave <= 1.1f)) {
-                                stars = 2;
-                            } else {
-                                stars = 1;
-                                drawback = !isDry ? DRAWBACK_LIGHT_RAIN : DRAWBACK_NONE;
-                            }
+                        stars = computeBoatStars(durH, weatherFresh, isDry, avgWind, avgWave);
+                        if (weatherFresh && !isDry) {
+                            drawback = DRAWBACK_LIGHT_RAIN;
                         }
                     } else {
                         stars    = 0;
@@ -703,18 +704,15 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                     }
                 }
 
-                // 2. Main Screen evaluation: strictly future >= 3h maximum safe range
+                // 2. Main Screen evaluation: strictly future >= 2h maximum safe range (30m buffer always included)
                 const float futStart = fmaxf(openH, futureDayStart);
-                if ((rawEnd - futStart) < 3.0f) continue;
+                if ((tideMaxEnd - futStart) < BOAT_MIN_TOUR_HOURS) continue;
 
-                const float bufferedClose = closeH - 0.5f;
-                float futMaxEnd = fminf(d.sunsetLocalH, fmaxf(futStart + 3.0f, bufferedClose));
-                futMaxEnd = fminf(futMaxEnd, rawEnd);
                 hadAnyTideWindow = true;
 
                 float rStart = 0.0f, rEnd = 0.0f;
                 uint8_t failReason = DRAWBACK_NONE;
-                if (!findLongestSafeBoatSubrange(dIdx, futStart, futMaxEnd, weather, weatherFresh,
+                if (!findLongestSafeBoatSubrange(dIdx, futStart, tideMaxEnd, weather, weatherFresh,
                                                  rStart, rEnd, failReason)) {
                     continue;
                 }
@@ -725,21 +723,23 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                 const uint8_t wDirOct = outingDominantWindDir(dIdx, rStart, rEnd, weather, weatherFresh);
                 const float   avgWave = outingAvgWaveM(dIdx, rStart, rEnd, weather, weatherFresh);
                 const bool    isDry   = !isRainyWmo(maxWmo);
+                const uint8_t stars   = computeBoatStars(durH, weatherFresh, isDry, avgWind, avgWave);
 
-                // Strongly reward longest safe range + calm wind (< 16-18 km/h) + low swell
-                float score = (isDry ? 60.0f : 0.0f)
-                            + ((weatherFresh && maxWmo <= 2) ? 18.0f : 0.0f)
-                            + fminf(durH - 3.0f, 5.0f) * 5.0f
-                            - static_cast<float>(dIdx) * 1.2f;
+                // Strongly reward stars, longer safe range, calm wind, and low swell
+                float score = static_cast<float>(stars) * 28.0f
+                            + (isDry ? 50.0f : 0.0f)
+                            + ((weatherFresh && maxWmo <= 2) ? 16.0f : 0.0f)
+                            + fminf(durH - BOAT_MIN_TOUR_HOURS, 5.0f) * 8.0f
+                            - static_cast<float>(dIdx) * 1.0f;
                 if (weatherFresh && avgWind > 0) {
-                    if (avgWind <= 15)      score += 28.0f;
-                    else if (avgWind <= 18) score += 20.0f;
+                    if (avgWind <= 15)      score += 24.0f;
+                    else if (avgWind <= 18) score += 16.0f;
                     else if (avgWind <= 24) score += 6.0f;
                     else                    score -= static_cast<float>(avgWind - 24) * 3.0f;
                 }
                 if (weatherFresh && avgWave >= 0.0f) {
-                    if (avgWave <= 0.6f)      score += 22.0f;
-                    else if (avgWave <= 0.9f) score += 12.0f;
+                    if (avgWave <= 0.6f)      score += 18.0f;
+                    else if (avgWave <= 1.0f) score += 10.0f;
                     else                      score += 2.0f;
                 }
 
@@ -751,6 +751,7 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                     best.weekday    = d.weekday;
                     best.startHour  = rStart;
                     best.endHour    = rEnd;
+                    best.stars      = stars;
                     best.avgWindKmh = avgWind;
                     best.windDirOct = wDirOct;
                     best.avgWaveM   = avgWave;

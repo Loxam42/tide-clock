@@ -36,4 +36,7 @@ void drawStarRating(Gray4Canvas& c, int16_t startX, int16_t cy, int16_t rOuter,
 // Crisp "Don't / Prohibited" sign (circle with diagonal bar)
 void drawNoEntryIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, uint8_t color = G_BLACK);
 
+// Literal cardinal compass arrow (0=N up .. 7=NO up-left)
+void drawCompassArrow(Gray4Canvas& c, int16_t cx, int16_t cy, uint8_t dirOctant, uint8_t color = G_BLACK);
+
 } // namespace ui

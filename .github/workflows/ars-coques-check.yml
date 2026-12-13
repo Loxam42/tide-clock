@@ -125,6 +125,7 @@ jobs:
 
           # 2. ARS / IFREMER site status matching exact ARS map rule (Qualité = Bon/Moyen/Médiocre/Mauvais/Interdit)
           ars_rank = 0
+          ars_ecoli = None
           ars_advice = ""
           ars_quality = ""
           ars_pdf_url = ""
@@ -232,7 +233,7 @@ jobs:
                   candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
                   best = candidates[0]
                   ars_rank, _, site, short_site, sample_date, dt_tag, ars_quality, qual_norm, ars_pdf_url = best
-                  _, pdf_advice = extract_pdf_details(ars_pdf_url)
+                  ars_ecoli, pdf_advice = extract_pdf_details(ars_pdf_url)
                   src_tag = f"ARS {dt_tag}" if dt_tag else "ARS"
 
                   if ars_rank == 3:
@@ -350,6 +351,7 @@ jobs:
               "label": label,
               "reasons": all_reasons,
               "quality": ars_quality,
+              "ecoli": ars_ecoli,
               "site": site,
               "date": sample_date,
               "pdf_url": ars_pdf_url,

@@ -123,6 +123,7 @@ static bool isDaylightForChime(const DashboardState& dash, float depH) {
 }
 
 static void maybePlayCoquesChime(time_t nowUtc, const DashboardState& dash) {
+    if (!dash.chimeEnabled) return;
     const CoquesPlan& plan = dash.tides.coques;
     if (!dash.tides.valid || !plan.todayIsBest || !plan.hasHighCoeff) return;
     if (!isCoquesSafeForChime(dash)) return;
@@ -156,7 +157,8 @@ static uint32_t secondsUntilNextWake(time_t nowUtc, const DashboardState& dash) 
 
     // Align wake exactly to today's winning Coques departure if within the upcoming slot
     const CoquesPlan& plan = dash.tides.coques;
-    if (dash.tides.valid && plan.todayIsBest && plan.hasHighCoeff && isCoquesSafeForChime(dash)) {
+    if (dash.chimeEnabled && dash.tides.valid && plan.todayIsBest && plan.hasHighCoeff &&
+        isCoquesSafeForChime(dash)) {
         const float depH = plan.todayBestDepHour;
         if (isDaylightForChime(dash, depH)) {
             const float nowH = static_cast<float>(tmLoc.tm_hour) +
@@ -185,6 +187,22 @@ static void saveLastOtaCheckToNvs(time_t ts) {
     Preferences prefs;
     if (prefs.begin("sys", false)) {
         prefs.putLong64("ota_utc", static_cast<int64_t>(ts));
+        prefs.end();
+    }
+}
+
+static bool loadChimeEnabledFromNvs() {
+    Preferences prefs;
+    if (!prefs.begin("sys", true)) return true;
+    const bool en = prefs.getBool("chime_en", true);
+    prefs.end();
+    return en;
+}
+
+static void saveChimeEnabledToNvs(bool en) {
+    Preferences prefs;
+    if (prefs.begin("sys", false)) {
+        prefs.putBool("chime_en", en);
         prefs.end();
     }
 }
@@ -348,6 +366,7 @@ void setup() {
         Serial.println("[RTC] PCF8563 init failed; falling back to system clock.");
     }
     loadLastOtaCheckFromNvs();
+    bool chimeEnabled = loadChimeEnabledFromNvs();
 
     // 2. Read onboard SHT40 & Battery voltage
     const SensorReadings sensors = readSensors();
@@ -379,13 +398,13 @@ void setup() {
         rtcSettingsCursor  = 0;
     } else if (trigger == WAKE_BTN_WHITE_PREV) {
         if (rtcActiveView == VIEW_SETTINGS && rtcSettingsEntered) {
-            rtcSettingsCursor = (rtcSettingsCursor + 3) % 4;
+            rtcSettingsCursor = (rtcSettingsCursor + 5) % 6;
         } else {
             rtcActiveView = (rtcActiveView + VIEW_COUNT - 1) % VIEW_COUNT;
         }
     } else if (trigger == WAKE_BTN_WHITE_NEXT) {
         if (rtcActiveView == VIEW_SETTINGS && rtcSettingsEntered) {
-            rtcSettingsCursor = (rtcSettingsCursor + 1) % 4;
+            rtcSettingsCursor = (rtcSettingsCursor + 1) % 6;
         } else {
             rtcActiveView = (rtcActiveView + 1) % VIEW_COUNT;
         }
@@ -400,7 +419,17 @@ void setup() {
                     rtcSettingsEntered  = false;
                     rtcActiveView       = VIEW_DASHBOARD;
                     break;
-                case 1: // Configurer le Wi-Fi (portail captif)
+                case 1: // Activer / Désactiver le carillon coques
+                    chimeEnabled = !chimeEnabled;
+                    saveChimeEnabledToNvs(chimeEnabled);
+                    snprintf(settingsNotice, sizeof(settingsNotice), "%s",
+                             chimeEnabled ? "Carillon coques activé" : "Carillon coques désactivé");
+                    break;
+                case 2: // Tester le carillon coques immédiatement
+                    playCoquesDepartureChime();
+                    snprintf(settingsNotice, sizeof(settingsNotice), "Carillon coques joué !");
+                    break;
+                case 3: // Configurer le Wi-Fi (portail captif)
                     if (epdReady) {
                         portalConnected = runWifiSetupPortal(epd);
                     }
@@ -411,14 +440,14 @@ void setup() {
                         snprintf(settingsNotice, sizeof(settingsNotice), "Portail Wi-Fi fermé");
                     }
                     break;
-                case 2: // Oublier le Wi-Fi
+                case 4: // Oublier le Wi-Fi
                     forgetWifiCredentials();
                     rtcLastSyncOk      = false;
                     rtcSettingsEntered = false;
                     snprintf(settingsNotice, sizeof(settingsNotice),
                              "Réseau Wi-Fi oublié (hors-ligne)");
                     break;
-                case 3: // Retour à l'accueil
+                case 5: // Retour à l'accueil
                 default:
                     rtcSettingsEntered = false;
                     rtcActiveView      = VIEW_DASHBOARD;
@@ -483,6 +512,7 @@ void setup() {
     dash.activeView      = static_cast<DisplayView>(rtcActiveView);
     dash.settingsEntered = rtcSettingsEntered;
     dash.settingsCursor  = rtcSettingsCursor;
+    dash.chimeEnabled    = chimeEnabled;
     dash.lastOtaCheckUtc = rtcLastOtaCheck;
     getStoredWifiSsid(dash.savedWifiSsid, sizeof(dash.savedWifiSsid));
     strncpy(dash.settingsNotice, settingsNotice, sizeof(dash.settingsNotice) - 1);
@@ -494,7 +524,7 @@ void setup() {
                               (nowUtc - weather.fetchedAtUtc) <= WEATHER_MAX_AGE_SEC;
     computeAstronomy(nowUtc, dash.astro);
     computeOrLoadTides(nowUtc, &weather, weatherFresh, dash.tides);
-    rtcCoquesWakeHour = (dash.tides.valid && dash.tides.coques.todayIsBest &&
+    rtcCoquesWakeHour = (chimeEnabled && dash.tides.valid && dash.tides.coques.todayIsBest &&
                          dash.tides.coques.hasHighCoeff && isCoquesSafeForChime(dash))
                             ? dash.tides.coques.todayBestDepHour
                             : -1.0f;

@@ -13,7 +13,7 @@
 #include <string.h>
 
 static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
-static constexpr uint16_t WEATHER_VERSION = 9;
+static constexpr uint16_t WEATHER_VERSION = 10;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -392,6 +392,9 @@ static bool fetchArsCoquesAlert(WeatherCache& next) {
     } else {
         next.arsLevel = 0;
     }
+
+    const uint32_t ec = doc["ecoli"] | 0u;
+    next.arsEcoli = (ec > 65535u) ? 65535u : static_cast<uint16_t>(ec);
 
     strncpy(next.arsAdvice, adv, sizeof(next.arsAdvice) - 1);
     next.arsAdvice[sizeof(next.arsAdvice) - 1] = '\0';

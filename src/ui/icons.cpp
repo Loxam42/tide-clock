@@ -292,4 +292,31 @@ void drawNoEntryIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, uint8_t 
     c.drawLine(cx - d, cy - d + 1, cx + d - 1, cy + d, color);
 }
 
+void drawCompassArrow(Gray4Canvas& c, int16_t cx, int16_t cy, uint8_t dirOctant, uint8_t color) {
+    if (dirOctant > 7) return;
+    // Literal cardinal points: 0=N (up), 1=NE, 2=E (right), 3=SE, 4=S (down), 5=SO, 6=O (left), 7=NO
+    const float rad = static_cast<float>(dirOctant) * (static_cast<float>(M_PI) / 4.0f);
+    const float dx = sinf(rad);
+    const float dy = -cosf(rad);
+    const float px = -dy;
+    const float py = dx;
+
+    const int16_t xTail = cx - static_cast<int16_t>(roundf(dx * 4.0f));
+    const int16_t yTail = cy - static_cast<int16_t>(roundf(dy * 4.0f));
+    const int16_t xBase = cx + static_cast<int16_t>(roundf(dx * 1.5f));
+    const int16_t yBase = cy + static_cast<int16_t>(roundf(dy * 1.5f));
+    const int16_t xTip  = cx + static_cast<int16_t>(roundf(dx * 5.0f));
+    const int16_t yTip  = cy + static_cast<int16_t>(roundf(dy * 5.0f));
+
+    c.drawLine(xTail, yTail, xBase, yBase, color);
+    if (fabsf(dx) >= fabsf(dy)) c.drawLine(xTail, yTail + 1, xBase, yBase + 1, color);
+    else                        c.drawLine(xTail + 1, yTail, xBase + 1, yBase, color);
+
+    const int16_t xL = cx + static_cast<int16_t>(roundf(dx * 0.5f + px * 2.8f));
+    const int16_t yL = cy + static_cast<int16_t>(roundf(dy * 0.5f + py * 2.8f));
+    const int16_t xR = cx + static_cast<int16_t>(roundf(dx * 0.5f - px * 2.8f));
+    const int16_t yR = cy + static_cast<int16_t>(roundf(dy * 0.5f - py * 2.8f));
+    c.fillTriangle(xTip, yTip, xL, yL, xR, yR, color);
+}
+
 } // namespace ui

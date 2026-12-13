@@ -51,6 +51,7 @@ struct WeatherCache {
 
     // ARS Pays de la Loire & Préfecture 44 restrictions (updated daily via GitHub Action)
     uint8_t      arsLevel;       // 0=OK/Silent, 1=Tolérée, 2=Déconseillée, 3=Interdite/Fermée
+    uint16_t     arsEcoli;       // Latest ARS E. coli CFU/100g (0 = unavailable)
     char         arsAdvice[40];
     char         arsDetail[96];
     time_t       arsFetchedAtUtc;
