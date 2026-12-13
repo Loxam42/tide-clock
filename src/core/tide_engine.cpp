@@ -516,8 +516,8 @@ static bool findLongestSafeBoatSubrange(int dayIdx, float winStart, float winEnd
         outStart = ceilTo5Min(winStart);
         outEnd   = floorTo5Min(winEnd);
         if ((outEnd - outStart) < 2.95f) {
-            outStart = roundTo5Min(winStart);
-            outEnd   = roundTo5Min(winEnd);
+            outStart = (winStart - roundTo5Min(winStart) <= 0.045f) ? roundTo5Min(winStart) : ceilTo5Min(winStart);
+            outEnd   = (roundTo5Min(winEnd) - winEnd <= 0.045f) ? roundTo5Min(winEnd) : floorTo5Min(winEnd);
         }
         return (outEnd - outStart) >= 2.95f;
     }
@@ -558,8 +558,8 @@ static bool findLongestSafeBoatSubrange(int dayIdx, float winStart, float winEnd
         outStart = ceilTo5Min(rawS);
         outEnd   = floorTo5Min(rawE);
         if ((outEnd - outStart) < 2.95f) {
-            outStart = constrain(roundTo5Min(rawS), winStart, winEnd);
-            outEnd   = constrain(roundTo5Min(rawE), outStart, winEnd);
+            outStart = (winStart - roundTo5Min(winStart) <= 0.045f) ? roundTo5Min(winStart) : ceilTo5Min(winStart);
+            outEnd   = (roundTo5Min(winEnd) - winEnd <= 0.045f) ? roundTo5Min(winEnd) : floorTo5Min(winEnd);
         }
         return (outEnd - outStart) >= 2.95f;
     }
@@ -652,8 +652,8 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
                         rStart = ceilTo5Min(fullStart);
                         rEnd   = floorTo5Min(tideMaxEnd);
                         if ((rEnd - rStart) < 2.95f) {
-                            rStart = constrain(roundTo5Min(fullStart), fullStart, rawEnd);
-                            rEnd   = constrain(roundTo5Min(tideMaxEnd), rStart, rawEnd);
+                            rStart = roundTo5Min(fullStart);
+                            rEnd   = roundTo5Min(tideMaxEnd);
                         }
                     }
 
