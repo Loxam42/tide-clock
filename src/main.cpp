@@ -449,10 +449,10 @@ void setup() {
                       sr.marineUpdated, weather.marine7dValid, sr.arsUpdated);
 
         if (sr.wifiConnected && shouldCheckOta) {
-            saveLastOtaCheckToNvs(nowUtc);
             if (epdReady) {
                 otaCheckAndApply(epd, sensors.batteryV);
             }
+            saveLastOtaCheckToNvs(nowUtc);
             wifiDisconnectAndOff();
         }
     }

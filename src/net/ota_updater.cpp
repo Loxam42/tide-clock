@@ -87,6 +87,7 @@ void otaConfirmRunningFirmware() {
 
 bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
     if (WiFi.status() != WL_CONNECTED) {
+        Serial.printf("[OTA] Skipped: WiFi not connected (status=%d).\n", WiFi.status());
         return false;
     }
 
@@ -113,6 +114,7 @@ bool otaCheckAndApply(EpdGray4& epd, float batteryV) {
         http.useHTTP10(true);
 
         if (!http.begin(client, OTA_MANIFEST_URL)) {
+            Serial.println("[OTA] Manifest http.begin failed.");
             return false;
         }
 

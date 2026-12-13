@@ -908,18 +908,18 @@ void renderViewTides5d(EpdGray4& epd, const DashboardState& st) {
                     G_DARK_GRAY, "Le Pouliguen · Port ouvert dès 2.6m");
 
     constexpr int16_t TX    = 16;
-    constexpr int16_t TY    = 80;
+    constexpr int16_t TY    = 78;
     constexpr int16_t TW    = 768;
-    constexpr int16_t HDR_H = 28;
-    constexpr int16_t ROW_H = 72;
+    constexpr int16_t HDR_H = 26;
+    constexpr int16_t ROW_H = 66;
 
     c.fillRoundRect(TX, TY, TW, HDR_H, 5, G_BLACK);
-    drawTextFR(c, TX + 12,  TY + 19, &InterBold12px, G_WHITE, "Date & Port du Pouliguen");
-    drawCenteredTextFR(c, TX + 232, TY + 19, &InterBold12px, G_WHITE, "Coeff.");
-    drawCenteredTextFR(c, TX + 338, TY + 19, &InterBold12px, G_WHITE, "Marée 1");
-    drawCenteredTextFR(c, TX + 462, TY + 19, &InterBold12px, G_WHITE, "Marée 2");
-    drawCenteredTextFR(c, TX + 586, TY + 19, &InterBold12px, G_WHITE, "Marée 3");
-    drawCenteredTextFR(c, TX + 710, TY + 19, &InterBold12px, G_WHITE, "Marée 4");
+    drawTextFR(c, TX + 12,  TY + 18, &InterBold12px, G_WHITE, "Date & Port du Pouliguen");
+    drawCenteredTextFR(c, TX + 256, TY + 18, &InterBold12px, G_WHITE, "Coeff.");
+    drawCenteredTextFR(c, TX + 356, TY + 18, &InterBold12px, G_WHITE, "Marée 1");
+    drawCenteredTextFR(c, TX + 470, TY + 18, &InterBold12px, G_WHITE, "Marée 2");
+    drawCenteredTextFR(c, TX + 584, TY + 18, &InterBold12px, G_WHITE, "Marée 3");
+    drawCenteredTextFR(c, TX + 698, TY + 18, &InterBold12px, G_WHITE, "Marée 4");
 
     for (int dIdx = 0; dIdx < 5; ++dIdx) {
         const CompactTideDayMeta& d = st.tides.days[dIdx];
@@ -941,19 +941,19 @@ void renderViewTides5d(EpdGray4& epd, const DashboardState& st) {
                      kWeekdaysFull[d.weekday % 7], d.day,
                      kMonthsShort[(d.month - 1) % 12]);
         }
-        drawTextFR(c, TX + 14, ry + 28,
+        drawTextFR(c, TX + 14, ry + 26,
                    isToday ? &InterBold14px : &InterRegular14px, G_BLACK, dateBuf);
 
         char portTxt[40], portLine[48];
         formatPortWinsShort(bd.portWins, bd.portWinCount, portTxt, sizeof(portTxt));
         snprintf(portLine, sizeof(portLine), "Port : %s", portTxt);
-        drawTextFR(c, TX + 14, ry + 50, &InterRegular11px, G_DARK_GRAY, portLine);
+        drawTextFR(c, TX + 14, ry + 48, &InterRegular11px, G_DARK_GRAY, portLine);
 
         char coeffBuf[16];
         snprintf(coeffBuf, sizeof(coeffBuf), "%u / %u", d.amCoeff, d.pmCoeff);
-        drawCenteredTextFR(c, TX + 232, ry + 41, &InterBold16px, G_BLACK, coeffBuf);
+        drawCenteredTextFR(c, TX + 256, ry + 38, &InterBold16px, G_BLACK, coeffBuf);
 
-        static const int16_t colCx[4] = { 338, 462, 586, 710 };
+        static const int16_t colCx[4] = { 356, 470, 584, 698 };
         for (int e = 0; e < 4; ++e) {
             if (e < d.numEvents) {
                 char tb[8], line1[20], line2[12];
@@ -961,10 +961,10 @@ void renderViewTides5d(EpdGray4& epd, const DashboardState& st) {
                 snprintf(line1, sizeof(line1), "%s %s",
                          d.events[e].isHigh ? "Pleine" : "Basse", tb);
                 snprintf(line2, sizeof(line2), "%.2f m", d.events[e].heightM);
-                drawCenteredTextFR(c, TX + colCx[e], ry + 30, &InterBold12px, G_BLACK, line1);
-                drawCenteredTextFR(c, TX + colCx[e], ry + 50, &InterRegular11px, G_DARK_GRAY, line2);
+                drawCenteredTextFR(c, TX + colCx[e], ry + 28, &InterBold12px, G_BLACK, line1);
+                drawCenteredTextFR(c, TX + colCx[e], ry + 48, &InterRegular11px, G_DARK_GRAY, line2);
             } else {
-                drawCenteredTextFR(c, TX + colCx[e], ry + 41, &InterRegular13px, G_DARK_GRAY, "-");
+                drawCenteredTextFR(c, TX + colCx[e], ry + 38, &InterRegular13px, G_DARK_GRAY, "-");
             }
         }
     }
