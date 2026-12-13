@@ -60,8 +60,27 @@ private:
 };
 
 // ============================================================================
-// French UTF-8 Typography Helpers (renders accents + degree sign cleanly
-// over standard Adafruit_GFX FreeSans* ASCII fonts without extra font bloat)
+// 2-Bit (4-Level Grayscale) Anti-Aliased Font Structures
+// ============================================================================
+struct Gray2Glyph {
+    uint16_t codepoint;
+    uint32_t offset;
+    uint8_t  width;
+    uint8_t  height;
+    uint8_t  xAdvance;
+    int8_t   xOffset;
+    int8_t   yOffset;
+};
+
+struct Gray2Font {
+    const uint8_t*    bitmaps;
+    const Gray2Glyph* glyphs;
+    uint16_t          glyphCount;
+    uint8_t           yAdvance;
+};
+
+// ============================================================================
+// French UTF-8 Typography Helpers
 // ============================================================================
 int16_t measureTextFR(const GFXfont* font, const char* utf8Text);
 
@@ -73,3 +92,14 @@ void drawCenteredTextFR(Gray4Canvas& canvas, int16_t cx, int16_t y,
 
 void drawRightTextFR(Gray4Canvas& canvas, int16_t rightX, int16_t y,
                      const GFXfont* font, uint8_t color, const char* utf8Text);
+
+int16_t measureTextFR(const Gray2Font* font, const char* utf8Text);
+
+void drawTextFR(Gray4Canvas& canvas, int16_t x, int16_t y,
+                const Gray2Font* font, uint8_t color, const char* utf8Text);
+
+void drawCenteredTextFR(Gray4Canvas& canvas, int16_t cx, int16_t y,
+                        const Gray2Font* font, uint8_t color, const char* utf8Text);
+
+void drawRightTextFR(Gray4Canvas& canvas, int16_t rightX, int16_t y,
+                     const Gray2Font* font, uint8_t color, const char* utf8Text);

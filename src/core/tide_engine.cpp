@@ -359,6 +359,86 @@ static void evaluatePortPouliguen(TideSnapshot& snap) {
     port.valid = true;
 }
 
+static float approxDayHeight(const TideSnapshot& snap, int dIdx, float localHour) {
+    if (dIdx == 0) return interpolateSample(snap.todaySamples, localHour);
+    if (dIdx == 1) return interpolateSample(snap.tomorrowSamples, localHour);
+
+    struct Pt { float h; float m; };
+    Pt pts[8];
+    int n = 0;
+
+    if (dIdx > 0 && snap.days[dIdx - 1].numEvents > 0) {
+        const CompactTideEvent& prev = snap.days[dIdx - 1].events[snap.days[dIdx - 1].numEvents - 1];
+        pts[n++] = { prev.localHour - 24.0f, prev.heightM };
+    }
+    const CompactTideDayMeta& d = snap.days[dIdx];
+    for (int i = 0; i < d.numEvents && n < 7; ++i) {
+        pts[n++] = { d.events[i].localHour, d.events[i].heightM };
+    }
+    if ((dIdx + 1) < TIDE_DAYS_WINDOW && snap.days[dIdx + 1].numEvents > 0) {
+        const CompactTideEvent& nxt = snap.days[dIdx + 1].events[0];
+        pts[n++] = { nxt.localHour + 24.0f, nxt.heightM };
+    }
+    if (n == 0) return PORT_POULIGUEN_SILL_M;
+    if (localHour <= pts[0].h) return pts[0].m;
+    for (int i = 0; i < n - 1; ++i) {
+        if (localHour >= pts[i].h && localHour <= pts[i + 1].h) {
+            const float span = fmaxf(0.01f, pts[i + 1].h - pts[i].h);
+            const float t = (localHour - pts[i].h) / span;
+            const float mu = 0.5f * (1.0f - cosf(static_cast<float>(M_PI) * t));
+            return pts[i].m + (pts[i + 1].m - pts[i].m) * mu;
+        }
+    }
+    return pts[n - 1].m;
+}
+
+static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather,
+                                 bool weatherFresh) {
+    BoatTourSlot& best = snap.portPouliguen.bestTour3h;
+    best = {};
+
+    constexpr float thr = PORT_POULIGUEN_MIN_HEIGHT_M;
+    float bestScore = -99999.0f;
+
+    for (int dIdx = 0; dIdx < 7; ++dIdx) {
+        const CompactTideDayMeta& d = snap.days[dIdx];
+        const float minStart = (dIdx == 0)
+                                   ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.5f)
+                                   : d.sunriseLocalH;
+        const float maxStart = d.sunsetLocalH - 3.0f;
+        if (maxStart < minStart) continue;
+
+        // Round minStart up to next clean 15-min mark
+        float t = ceilf(minStart * 4.0f) * 0.25f;
+        for (; t <= maxStart + 0.01f; t += 0.25f) {
+            const float hStart = approxDayHeight(snap, dIdx, t);
+            const float hEnd   = approxDayHeight(snap, dIdx, t + 3.0f);
+            if (hStart < thr || hEnd < thr) continue;
+
+            const uint8_t maxWmo = outingMaxWmo(dIdx, t, t + 3.0f, weather, weatherFresh);
+            const bool isDry = !isRainyWmo(maxWmo);
+            const float clearance = min(hStart - thr, hEnd - thr);
+
+            const float score = (isDry ? 50.0f : 0.0f)
+                              + min(clearance, 1.5f) * 4.0f
+                              - static_cast<float>(dIdx) * 3.0f
+                              - fabsf((t + 1.5f) - 13.5f) * 0.25f;
+
+            if (!best.valid || score > bestScore) {
+                bestScore       = score;
+                best.dayIdx     = static_cast<uint8_t>(dIdx);
+                best.month      = d.month;
+                best.day        = d.day;
+                best.weekday    = d.weekday;
+                best.startHour  = t;
+                best.endHour    = t + 3.0f;
+                best.dryWeather = isDry;
+                best.valid      = true;
+            }
+        }
+    }
+}
+
 bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
                         bool weatherFresh, TideSnapshot& out) {
     out = {};
@@ -453,6 +533,7 @@ bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
 
     evaluateCoquesWeek(out, weather, weatherFresh);
     evaluatePortPouliguen(out);
+    evaluateBestBoatTour(out, weather, weatherFresh);
     out.valid = true;
     return true;
 }

@@ -52,6 +52,17 @@ struct CoquesPlan {
     float      todayBestDepHour;
 };
 
+struct BoatTourSlot {
+    uint8_t dayIdx;
+    uint8_t month;
+    uint8_t day;
+    uint8_t weekday;
+    float   startHour;
+    float   endHour;   // startHour + 3.0f
+    bool    dryWeather;
+    bool    valid;
+};
+
 struct PortAccessWindow {
     float openHour;             // 0.0..24.0
     float closeHour;            // 0.0..24.0
@@ -66,6 +77,7 @@ struct PortAccessInfo {
     float            waterAboveSillM;   // max(0, currentHeightM - 1.60m)
     float            nextEventHour;     // Close hour if openNow, else next open hour
     bool             nextEventTomorrow; // True if nextEventHour falls tomorrow
+    BoatTourSlot     bestTour3h;        // Best 3h daylight outing in next 7 days
     bool             valid;
 };
 

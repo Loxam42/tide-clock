@@ -69,7 +69,7 @@ constexpr float   COQUES_WAVE_ALERT_M         = 2.0f;
 constexpr float   COQUES_CHIME_MIN_H          = 7.5f;  // Only play audio cue 07h30..20h00
 constexpr float   COQUES_CHIME_MAX_H          = 20.0f;
 
-// Port de La Baule - Le Pouliguen boat access (sill at +1.60m above SHOM chart datum;
-// standard recreational boats ~1.50m draft require >= +3.10m water height)
+// Port de La Baule - Le Pouliguen small boat access (sill at +1.60m above SHOM chart datum;
+// small recreational boat ~0.7-1.0m draft requires >= +2.60m water height)
 constexpr float PORT_POULIGUEN_SILL_M       = 1.60f;
-constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 3.10f;
+constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 2.60f;

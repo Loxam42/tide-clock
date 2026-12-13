@@ -576,3 +576,123 @@ void drawRightTextFR(Gray4Canvas& canvas, int16_t rightX, int16_t y,
     const int16_t w = measureTextFR(font, utf8Text);
     drawTextFR(canvas, rightX - w, y, font, color, utf8Text);
 }
+
+// ============================================================================
+// Native 2-Bit (4-Gray) Anti-Aliased Font Renderer
+// ============================================================================
+
+namespace {
+
+uint16_t nextUtf8Codepoint(const char*& p) {
+    const uint8_t c0 = static_cast<uint8_t>(*p);
+    if (c0 == 0) return 0;
+
+    if (c0 < 0x80) {
+        ++p;
+        return c0;
+    }
+    if ((c0 & 0xE0) == 0xC0 && p[1] != '\0') {
+        const uint16_t cp = static_cast<uint16_t>(((c0 & 0x1F) << 6) |
+                                                  (static_cast<uint8_t>(p[1]) & 0x3F));
+        p += 2;
+        return (cp == 0x00A0) ? ' ' : cp;
+    }
+    if ((c0 & 0xF0) == 0xE0 && p[1] != '\0' && p[2] != '\0') {
+        const uint16_t cp = static_cast<uint16_t>(((c0 & 0x0F) << 12) |
+                                                  ((static_cast<uint8_t>(p[1]) & 0x3F) << 6) |
+                                                  (static_cast<uint8_t>(p[2]) & 0x3F));
+        p += 3;
+        if (cp == 0x2018) return 0x2019;
+        return cp;
+    }
+    ++p;
+    return ' ';
+}
+
+const Gray2Glyph* findGray2Glyph(const Gray2Font* font, uint16_t cp) {
+    if (!font || font->glyphCount == 0) return nullptr;
+    int32_t lo = 0;
+    int32_t hi = static_cast<int32_t>(font->glyphCount) - 1;
+    while (lo <= hi) {
+        const int32_t mid = (lo + hi) / 2;
+        const uint16_t midCp = font->glyphs[mid].codepoint;
+        if (midCp == cp) return &font->glyphs[mid];
+        if (midCp < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    if (cp == 0x2019) return findGray2Glyph(font, '\'');
+    if (cp == 0x2013 || cp == 0x2014) return findGray2Glyph(font, '-');
+    if (cp == 0x2022) return findGray2Glyph(font, 0x00B7);
+    return &font->glyphs[0]; // Fallback to space (0x0020)
+}
+
+} // namespace
+
+int16_t measureTextFR(const Gray2Font* font, const char* utf8Text) {
+    if (!font || !utf8Text) return 0;
+    int16_t width = 0;
+    const char* p = utf8Text;
+    while (*p) {
+        const uint16_t cp = nextUtf8Codepoint(p);
+        if (cp == 0) break;
+        const Gray2Glyph* g = findGray2Glyph(font, cp);
+        if (g) width += g->xAdvance;
+    }
+    return width;
+}
+
+void drawTextFR(Gray4Canvas& canvas, int16_t x, int16_t y,
+                const Gray2Font* font, uint8_t color, const char* utf8Text) {
+    if (!font || !utf8Text) return;
+    const uint8_t fg = color & 0x03;
+
+    int16_t cx = x;
+    const char* p = utf8Text;
+    while (*p) {
+        const uint16_t cp = nextUtf8Codepoint(p);
+        if (cp == 0) break;
+        const Gray2Glyph* g = findGray2Glyph(font, cp);
+        if (!g) continue;
+
+        const uint8_t gw = g->width;
+        const uint8_t gh = g->height;
+        if (gw > 0 && gh > 0) {
+            const uint8_t* ptr = font->bitmaps + g->offset;
+            const int16_t gx0  = cx + g->xOffset;
+            const int16_t gy0  = y + g->yOffset;
+            uint32_t k = 0;
+            for (uint8_t yy = 0; yy < gh; ++yy) {
+                const int16_t py = gy0 + yy;
+                for (uint8_t xx = 0; xx < gw; ++xx) {
+                    const uint8_t byteVal = ptr[k >> 2];
+                    const uint8_t shift   = (3 - (k & 3)) * 2;
+                    const uint8_t a       = (byteVal >> shift) & 0x03;
+                    ++k;
+                    if (a == 0) continue;
+
+                    const int16_t px = gx0 + xx;
+                    if (a == 3) {
+                        canvas.drawPixel(px, py, fg);
+                    } else {
+                        const uint8_t bg  = canvas.getPixel(px, py);
+                        const uint8_t out = static_cast<uint8_t>((bg * (3 - a) + fg * a + 1) / 3);
+                        canvas.drawPixel(px, py, out);
+                    }
+                }
+            }
+        }
+        cx += g->xAdvance;
+    }
+}
+
+void drawCenteredTextFR(Gray4Canvas& canvas, int16_t cx, int16_t y,
+                        const Gray2Font* font, uint8_t color, const char* utf8Text) {
+    const int16_t w = measureTextFR(font, utf8Text);
+    drawTextFR(canvas, cx - w / 2, y, font, color, utf8Text);
+}
+
+void drawRightTextFR(Gray4Canvas& canvas, int16_t rightX, int16_t y,
+                     const Gray2Font* font, uint8_t color, const char* utf8Text) {
+    const int16_t w = measureTextFR(font, utf8Text);
+    drawTextFR(canvas, rightX - w, y, font, color, utf8Text);
+}
