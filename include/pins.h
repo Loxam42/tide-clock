@@ -26,9 +26,9 @@
 #define PIN_BAT_EN      21   // GPIO21: drive HIGH to sample, LOW before sleep
 
 // Physical User Buttons (Active-LOW with external pull-ups, RTC GPIOs 0..21)
-#define PIN_BTN_KEY0    3    // Green / Top action button  -> Force Wi-Fi sync
-#define PIN_BTN_KEY1    4    // Left navigation button     -> Toggle view
-#define PIN_BTN_KEY2    5    // Right navigation button    -> Wi-Fi setup portal
+#define PIN_BTN_KEY0    3    // Green button (right) -> Enter card / validate / return
+#define PIN_BTN_KEY1    4    // White button (left)  -> Previous card / move up
+#define PIN_BTN_KEY2    5    // White button (middle)-> Next card / move down
 
 // Status LED, Buzzer, Serial Bridge & MicroSD
 #define PIN_LED         6    // Active-LOW onboard LED (keep HIGH when sleeping)

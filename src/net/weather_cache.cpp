@@ -13,7 +13,7 @@
 #include <string.h>
 
 static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
-static constexpr uint16_t WEATHER_VERSION = 7;
+static constexpr uint16_t WEATHER_VERSION = 8;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -264,12 +264,14 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
 }
 
 static bool fetchOpenMeteoMarine(WeatherCache& next) {
-    char url[220];
+    char url[320];
     snprintf(
         url, sizeof(url),
         "http://marine-api.open-meteo.com/v1/marine"
         "?latitude=%.3f&longitude=%.3f"
-        "&current=sea_surface_temperature,wave_height",
+        "&current=sea_surface_temperature,wave_height"
+        "&hourly=wave_height"
+        "&forecast_days=7&timezone=Europe%%2FParis",
         LA_BAULE_LAT, LA_BAULE_LON);
 
     WiFiClient client;
@@ -294,8 +296,14 @@ static bool fetchOpenMeteoMarine(WeatherCache& next) {
         return false;
     }
 
+    JsonDocument filter;
+    filter["current"]["sea_surface_temperature"] = true;
+    filter["current"]["wave_height"]             = true;
+    filter["hourly"]["wave_height"]              = true;
+
     JsonDocument doc;
-    const DeserializationError err = deserializeJson(doc, http.getStream());
+    const DeserializationError err = deserializeJson(
+        doc, http.getStream(), DeserializationOption::Filter(filter));
     http.end();
     if (err) {
         Serial.printf("[MARINE] JSON error: %s\n", err.c_str());
@@ -305,13 +313,28 @@ static bool fetchOpenMeteoMarine(WeatherCache& next) {
     JsonObjectConst cur = doc["current"];
     if (cur.isNull()) return false;
 
+    bool updated = false;
     if (!cur["sea_surface_temperature"].isNull()) {
         next.seaTempC    = cur["sea_surface_temperature"] | 12.0f;
         next.waveHeightM = cur["wave_height"] | 0.0f;
         next.marineValid = true;
-        return true;
+        updated          = true;
     }
-    return false;
+
+    JsonArrayConst hWave = doc["hourly"]["wave_height"];
+    if (!hWave.isNull() && hWave.size() >= 120) {
+        for (int d = 0; d < 7; ++d) {
+            for (int h = 0; h < 24; ++h) {
+                const size_t idx = static_cast<size_t>(d * 24 + h);
+                const float w = (idx < hWave.size()) ? (hWave[idx] | 0.0f) : 0.0f;
+                next.hourlyWaveDm7d[d][h] = static_cast<uint8_t>(
+                    constrain(static_cast<int>(roundf(w * 10.0f)), 0, 250));
+            }
+        }
+        next.marine7dValid = true;
+        updated            = true;
+    }
+    return updated;
 }
 
 static bool fetchArsCoquesAlert(WeatherCache& next) {

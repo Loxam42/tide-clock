@@ -53,7 +53,7 @@ constexpr const char* OTA_MANIFEST_URL =
     "https://github.com/Loxam42/tide-clock/releases/latest/download/manifest.json";
 constexpr const char* ARS_ALERT_URL =
     "https://raw.githubusercontent.com/Loxam42/tide-clock/ars-data/coques_alert.json";
-constexpr uint32_t OTA_CHECK_INTERVAL_SEC  = 86400; // Check once every 24h (or on KEY0)
+constexpr uint32_t OTA_CHECK_INTERVAL_SEC  = 604800; // Check automatically once a week (or manually in Settings)
 constexpr float    OTA_MIN_BATTERY_VOLTAGE = 3.70f; // Never flash on low battery
 constexpr uint32_t OTA_HTTP_TIMEOUT_MS     = 12000;
 
@@ -73,3 +73,13 @@ constexpr float   COQUES_CHIME_MAX_H          = 20.0f;
 // small recreational boat ~0.7-1.0m draft requires >= +2.60m water height)
 constexpr float PORT_POULIGUEN_SILL_M       = 1.60f;
 constexpr float PORT_POULIGUEN_MIN_HEIGHT_M = 2.60f;
+
+// 5-day outing planners: Sea-state & wind separation (Boat vs. Hobie Cat)
+constexpr int     ACTIVITY_PLAN_DAYS        = 5;     // Coques, Boat & Hobie Cat: next 5 days
+constexpr float   BOAT_MAX_SAFE_WAVE_M      = 1.2f;  // Avoid choppy swell > 1.2m
+constexpr uint8_t BOAT_CALM_WIND_KMH        = 16;    // Ideal calm wind for small motorboat
+constexpr uint8_t BOAT_MAX_SAFE_WIND_KMH    = 30;    // Too choppy above 30 km/h
+constexpr uint8_t HOBIE_MIN_IDEAL_WIND_KMH  = 12;    // Sweet spot: 12..26 km/h breeze
+constexpr uint8_t HOBIE_MAX_IDEAL_WIND_KMH  = 26;
+constexpr uint8_t HOBIE_MAX_SAFE_WIND_KMH   = 35;    // Unsafe above 35 km/h
+constexpr float   HOBIE_MAX_SAFE_WAVE_M     = 1.4f;  // Heavy swell limit for beach launch

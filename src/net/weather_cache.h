@@ -45,6 +45,8 @@ struct WeatherCache {
     float        seaTempC;
     float        waveHeightM;
     bool         marineValid;
+    uint8_t      hourlyWaveDm7d[7][24]; // Hourly wave_height in decimetres (12 = 1.2m)
+    bool         marine7dValid;
 
     // ARS Pays de la Loire & Préfecture 44 restrictions (updated daily via GitHub Action)
     uint8_t      arsLevel;       // 0=OK/Silent, 1=Tolérée, 2=Déconseillée, 3=Interdite/Fermée

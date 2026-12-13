@@ -24,7 +24,9 @@
 // Persistent state across ESP32-S3 deep sleep cycles
 RTC_DATA_ATTR static uint32_t rtcBootCount        = 0;
 RTC_DATA_ATTR static uint32_t rtcRefreshCount     = 0;
-RTC_DATA_ATTR static uint8_t  rtcActiveView       = VIEW_DASHBOARD_48H;
+RTC_DATA_ATTR static uint8_t  rtcActiveView       = VIEW_DASHBOARD;
+RTC_DATA_ATTR static bool     rtcSettingsEntered  = false;
+RTC_DATA_ATTR static uint8_t  rtcSettingsCursor   = 0;
 RTC_DATA_ATTR static time_t   rtcLastOnlineSync   = 0;
 RTC_DATA_ATTR static time_t   rtcLastOtaCheck     = 0;
 RTC_DATA_ATTR static bool     rtcLastSyncOk       = false;
@@ -32,9 +34,9 @@ RTC_DATA_ATTR static bool     rtcLastSyncOk       = false;
 enum WakeTrigger : uint8_t {
     WAKE_COLD_BOOT = 0,
     WAKE_TIMER,
-    WAKE_BTN_SYNC,     // KEY0 (GPIO3)
-    WAKE_BTN_VIEW,     // KEY1 (GPIO4)
-    WAKE_BTN_PORTAL    // KEY2 (GPIO5)
+    WAKE_BTN_GREEN,      // KEY0 (GPIO3): Enter card / validate / return
+    WAKE_BTN_WHITE_PREV, // KEY1 (GPIO4): Previous card / move up in Settings
+    WAKE_BTN_WHITE_NEXT  // KEY2 (GPIO5): Next card / move down in Settings
 };
 
 static void initWatchdog() {
@@ -61,17 +63,17 @@ static WakeTrigger detectWakeTrigger() {
         rtc_gpio_deinit(static_cast<gpio_num_t>(PIN_BTN_KEY1));
         rtc_gpio_deinit(static_cast<gpio_num_t>(PIN_BTN_KEY2));
 
-        if (mask & (1ULL << PIN_BTN_KEY2)) return WAKE_BTN_PORTAL;
-        if (mask & (1ULL << PIN_BTN_KEY1)) return WAKE_BTN_VIEW;
-        if (mask & (1ULL << PIN_BTN_KEY0)) return WAKE_BTN_SYNC;
+        if (mask & (1ULL << PIN_BTN_KEY2)) return WAKE_BTN_WHITE_NEXT;
+        if (mask & (1ULL << PIN_BTN_KEY1)) return WAKE_BTN_WHITE_PREV;
+        if (mask & (1ULL << PIN_BTN_KEY0)) return WAKE_BTN_GREEN;
 
         // Fallback direct pin sample if wake pulse was very brief
         pinMode(PIN_BTN_KEY2, INPUT);
         pinMode(PIN_BTN_KEY1, INPUT);
         pinMode(PIN_BTN_KEY0, INPUT);
-        if (digitalRead(PIN_BTN_KEY2) == LOW) return WAKE_BTN_PORTAL;
-        if (digitalRead(PIN_BTN_KEY1) == LOW) return WAKE_BTN_VIEW;
-        return WAKE_BTN_SYNC;
+        if (digitalRead(PIN_BTN_KEY2) == LOW) return WAKE_BTN_WHITE_NEXT;
+        if (digitalRead(PIN_BTN_KEY1) == LOW) return WAKE_BTN_WHITE_PREV;
+        return WAKE_BTN_GREEN;
     }
     if (cause == ESP_SLEEP_WAKEUP_TIMER) {
         return WAKE_TIMER;
@@ -167,17 +169,25 @@ static uint32_t secondsUntilNextWake(time_t nowUtc, const DashboardState& dash) 
     return static_cast<uint32_t>(sleepSec);
 }
 
-static void maybeDumpScreenshotToSerial(EpdGray4& epd) {
-    if (Serial.available() <= 0) return;
-
-    bool requested = false;
-    while (Serial.available() > 0) {
-        if (Serial.read() == 'S') {
-            requested = true;
-        }
+static void loadLastOtaCheckFromNvs() {
+    if (rtcLastOtaCheck != 0) return;
+    Preferences prefs;
+    if (prefs.begin("sys", true)) {
+        rtcLastOtaCheck = static_cast<time_t>(prefs.getLong64("ota_utc", 0));
+        prefs.end();
     }
-    if (!requested) return;
+}
 
+static void saveLastOtaCheckToNvs(time_t ts) {
+    rtcLastOtaCheck = ts;
+    Preferences prefs;
+    if (prefs.begin("sys", false)) {
+        prefs.putLong64("ota_utc", static_cast<int64_t>(ts));
+        prefs.end();
+    }
+}
+
+static void dumpCanvasRleToSerial(EpdGray4& epd) {
     const uint8_t* buf = epd.canvas().buffer();
     if (!buf) return;
 
@@ -206,6 +216,43 @@ static void maybeDumpScreenshotToSerial(EpdGray4& epd) {
     }
     Serial.println("<<<SCREENSHOT_END>>>");
     Serial.flush();
+}
+
+static void maybeDumpScreenshotToSerial(EpdGray4& epd, const DashboardState& dash) {
+    if (Serial.available() <= 0) return;
+
+    char cmd = 0;
+    while (Serial.available() > 0) {
+        const char ch = static_cast<char>(Serial.read());
+        if (ch == 'S' || ch == 'O' || ch == 'R' || (ch >= '1' && ch <= '6')) {
+            cmd = ch;
+        }
+    }
+    if (cmd == 0) return;
+
+    if (cmd == 'O') {
+        static DashboardState offDash;
+        offDash = dash;
+        offDash.weather.valid        = false;
+        offDash.weather.fetchedAtUtc = 0;
+        offDash.lastWifiOk           = false;
+        offDash.activeView           = VIEW_DASHBOARD;
+        computeOrLoadTides(offDash.nowUtc, &offDash.weather, false, offDash.tides);
+        renderDashboard(epd, offDash);
+    } else if (cmd == 'R') {
+        static DashboardState setDash;
+        setDash = dash;
+        setDash.activeView      = VIEW_SETTINGS;
+        setDash.settingsEntered = true;
+        setDash.settingsCursor  = 0;
+        renderDashboard(epd, setDash);
+    } else if (cmd >= '1' && cmd <= '6') {
+        static DashboardState viewDash;
+        viewDash = dash;
+        viewDash.activeView = static_cast<DisplayView>(cmd - '1');
+        renderDashboard(epd, viewDash);
+    }
+    dumpCanvasRleToSerial(epd);
 }
 
 static void enterDeepSleep(uint32_t sleepSeconds) {
@@ -260,7 +307,10 @@ void setup() {
     otaCheckPreviousRollback();
 
     const WakeTrigger trigger = detectWakeTrigger();
-    if (trigger == WAKE_BTN_SYNC || trigger == WAKE_BTN_VIEW || trigger == WAKE_BTN_PORTAL) {
+    const bool isButtonWake = (trigger == WAKE_BTN_GREEN ||
+                               trigger == WAKE_BTN_WHITE_PREV ||
+                               trigger == WAKE_BTN_WHITE_NEXT);
+    if (isButtonWake) {
         playButtonBeep();
     }
 
@@ -275,6 +325,7 @@ void setup() {
     if (!rtcInitAndSyncSystemClock(rtcNeedsNtp)) {
         Serial.println("[RTC] PCF8563 init failed; falling back to system clock.");
     }
+    loadLastOtaCheckFromNvs();
 
     // 2. Read onboard SHT40 & Battery voltage
     const SensorReadings sensors = readSensors();
@@ -294,14 +345,70 @@ void setup() {
         Serial.println("[EPD] FATAL: Framebuffer alloc failed!");
     }
 
-    // 5. Handle button actions
+    // 5. Handle 6-card multi-button navigation (2 White = cycle/move, Green = enter/validate)
     bool portalConnected = false;
-    if (trigger == WAKE_BTN_PORTAL && epdReady) {
-        portalConnected = runWifiSetupPortal(epd);
-    } else if (trigger == WAKE_BTN_VIEW) {
-        rtcActiveView = (rtcActiveView == VIEW_DASHBOARD_48H)
-                            ? VIEW_MULTIDAY_TIDES
-                            : VIEW_DASHBOARD_48H;
+    bool manualSyncRequested = false;
+    char settingsNotice[64] = {};
+
+    if (!isButtonWake) {
+        // Auto-return to Main Dashboard on 30-min timer wakes or cold boot
+        rtcActiveView      = VIEW_DASHBOARD;
+        rtcSettingsEntered = false;
+        rtcSettingsCursor  = 0;
+    } else if (trigger == WAKE_BTN_WHITE_PREV) {
+        if (rtcActiveView == VIEW_SETTINGS && rtcSettingsEntered) {
+            rtcSettingsCursor = (rtcSettingsCursor + 3) % 4;
+        } else {
+            rtcActiveView = (rtcActiveView + VIEW_COUNT - 1) % VIEW_COUNT;
+        }
+    } else if (trigger == WAKE_BTN_WHITE_NEXT) {
+        if (rtcActiveView == VIEW_SETTINGS && rtcSettingsEntered) {
+            rtcSettingsCursor = (rtcSettingsCursor + 1) % 4;
+        } else {
+            rtcActiveView = (rtcActiveView + 1) % VIEW_COUNT;
+        }
+    } else if (trigger == WAKE_BTN_GREEN) {
+        if (rtcActiveView == VIEW_DASHBOARD) {
+            rtcActiveView = VIEW_TIDES_5D;
+        } else if (rtcActiveView < VIEW_SETTINGS) {
+            rtcActiveView = VIEW_DASHBOARD;
+        } else {
+            if (!rtcSettingsEntered) {
+                rtcSettingsEntered = true;
+                rtcSettingsCursor  = 0;
+            } else {
+                switch (rtcSettingsCursor) {
+                    case 0: // Synchroniser maintenant (Météo + OTA)
+                        manualSyncRequested = true;
+                        rtcSettingsEntered  = false;
+                        rtcActiveView       = VIEW_DASHBOARD;
+                        break;
+                    case 1: // Configurer le Wi-Fi (portail captif)
+                        if (epdReady) {
+                            portalConnected = runWifiSetupPortal(epd);
+                        }
+                        rtcSettingsEntered = false;
+                        if (portalConnected) {
+                            rtcActiveView = VIEW_DASHBOARD;
+                        } else {
+                            snprintf(settingsNotice, sizeof(settingsNotice), "Portail Wi-Fi fermé");
+                        }
+                        break;
+                    case 2: // Oublier le Wi-Fi
+                        forgetWifiCredentials();
+                        rtcLastSyncOk      = false;
+                        rtcSettingsEntered = false;
+                        snprintf(settingsNotice, sizeof(settingsNotice),
+                                 "Réseau Wi-Fi oublié (hors-ligne)");
+                        break;
+                    case 3: // Retour à l'accueil
+                    default:
+                        rtcSettingsEntered = false;
+                        rtcActiveView      = VIEW_DASHBOARD;
+                        break;
+                }
+            }
+        }
     }
 
     // 6. Decide whether to perform brief Wi-Fi sync (NTP -> PCF8563 + Open-Meteo)
@@ -316,33 +423,33 @@ void setup() {
 
     const bool coldBootNeedsInitialCache = (trigger == WAKE_COLD_BOOT) && hasWifi && !weather.valid;
     const bool shouldSync =
-        (trigger == WAKE_BTN_SYNC) ||
+        manualSyncRequested ||
         portalConnected ||
         coldBootNeedsInitialCache ||
-        (trigger != WAKE_BTN_VIEW &&
+        (!isButtonWake &&
          hasWifi &&
          !isQuietHours(nowUtc) &&
          (intervalElapsed || rtcNeedsNtp));
 
     const bool shouldCheckOta =
-        (trigger == WAKE_BTN_SYNC) ||
+        manualSyncRequested ||
         portalConnected ||
         (rtcLastOtaCheck == 0) ||
         (nowUtc < rtcLastOtaCheck) ||
         ((nowUtc - rtcLastOtaCheck) >= OTA_CHECK_INTERVAL_SEC);
 
-    if (shouldSync && (hasWifi || trigger == WAKE_BTN_SYNC || portalConnected)) {
+    if (shouldSync && (hasWifi || manualSyncRequested || portalConnected)) {
         Serial.println("[NET] Starting brief online sync...");
         const SyncResult sr = performOnlineSync(weather, shouldCheckOta);
         rtcLastSyncOk       = sr.wifiConnected && (sr.ntpSynced || sr.weatherUpdated);
         rtcLastOnlineSync   = time(nullptr);
         nowUtc              = rtcLastOnlineSync;
-        Serial.printf("[NET] wifi=%d ntp=%d meteo=%d marine=%d ars=%d\n",
+        Serial.printf("[NET] wifi=%d ntp=%d meteo=%d marine=%d (7d=%d) ars=%d\n",
                       sr.wifiConnected, sr.ntpSynced, sr.weatherUpdated,
-                      sr.marineUpdated, sr.arsUpdated);
+                      sr.marineUpdated, weather.marine7dValid, sr.arsUpdated);
 
         if (sr.wifiConnected && shouldCheckOta) {
-            rtcLastOtaCheck = nowUtc;
+            saveLastOtaCheckToNvs(nowUtc);
             if (epdReady) {
                 otaCheckAndApply(epd, sensors.batteryV);
             }
@@ -353,11 +460,16 @@ void setup() {
     // 7. Compute 100% offline tides & astronomy using RTC timestamp
     static DashboardState dash;
     dash = {};
-    dash.nowUtc     = nowUtc;
-    dash.sensors    = sensors;
-    dash.weather    = weather;
-    dash.lastWifiOk = rtcLastSyncOk;
-    dash.activeView = static_cast<DisplayView>(rtcActiveView);
+    dash.nowUtc          = nowUtc;
+    dash.sensors         = sensors;
+    dash.weather         = weather;
+    dash.lastWifiOk      = rtcLastSyncOk;
+    dash.activeView      = static_cast<DisplayView>(rtcActiveView);
+    dash.settingsEntered = rtcSettingsEntered;
+    dash.settingsCursor  = rtcSettingsCursor;
+    dash.lastOtaCheckUtc = rtcLastOtaCheck;
+    getStoredWifiSsid(dash.savedWifiSsid, sizeof(dash.savedWifiSsid));
+    strncpy(dash.settingsNotice, settingsNotice, sizeof(dash.settingsNotice) - 1);
 
     esp_task_wdt_reset();
     const bool weatherFresh = weather.valid &&
@@ -399,7 +511,7 @@ void setup() {
         renderDashboard(epd, dash);
         epd.display(doCleanBw);
         epd.sleep();
-        maybeDumpScreenshotToSerial(epd);
+        maybeDumpScreenshotToSerial(epd, dash);
         otaConfirmRunningFirmware();
     }
 

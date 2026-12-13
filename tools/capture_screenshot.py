@@ -67,6 +67,7 @@ def main() -> int:
     parser.add_argument("port", nargs="?", default="COM4")
     parser.add_argument("output", nargs="?", default="screenshot_latest.png")
     parser.add_argument("--timeout", type=float, default=65.0)
+    parser.add_argument("--cmd", default="S", help="Serial command char: S, O, 1..6, R")
     args = parser.parse_args()
 
     ser = serial.Serial(args.port, 115200, timeout=0.2)
@@ -109,7 +110,7 @@ def main() -> int:
 
             print(line, flush=True)
             if "[BOOT #" in line and not sent_req:
-                ser.write(b"S")
+                ser.write(args.cmd[0].encode("ascii"))
                 ser.flush()
                 sent_req = True
             elif "[OTA] Flashed" in line:

@@ -23,7 +23,7 @@ static void renderPortalInstructions(EpdGray4& epd,
     // Header
     c.fillRect(0, 0, EPD_WIDTH, 56, G_BLACK);
     drawCenteredTextFR(c, EPD_WIDTH / 2, 38, &FreeSansBold18pt7b, G_WHITE,
-                       "CONFIGURATION WI-FI");
+                       "RÉGLAGES · WI-FI");
 
     // Instruction card
     c.drawRoundRect(36, 72, EPD_WIDTH - 72, 342, 10, G_BLACK);
@@ -71,10 +71,10 @@ static void renderPortalInstructions(EpdGray4& epd,
     // Footer
     if (hasSaved) {
         drawCenteredTextFR(c, EPD_WIDTH / 2, 448, &FreeSans9pt7b, G_BLACK,
-                           "Bouton [1] : Oublier le Wi-Fi  ·  Bouton [2] : Retour (auto 3 min)");
+                           "Bouton Vert : Oublier le Wi-Fi  ·  Bouton Blanc : Retour (auto 3 min)");
     } else {
         drawCenteredTextFR(c, EPD_WIDTH / 2, 448, &FreeSans9pt7b, G_BLACK,
-                           "Bouton [2] : Retour à l'horloge  ·  Retour automatique après 3 min");
+                           "Bouton Blanc : Retour à l'horloge  ·  Retour automatique après 3 min");
     }
 
     epd.display(false);
@@ -142,6 +142,7 @@ bool runWifiSetupPortal(EpdGray4& epd) {
 
     pinMode(PIN_BTN_KEY0, INPUT);
     pinMode(PIN_BTN_KEY1, INPUT);
+    pinMode(PIN_BTN_KEY2, INPUT);
     pinMode(PIN_LED, OUTPUT);
 
     bool connected = false;
@@ -187,10 +188,10 @@ bool runWifiSetupPortal(EpdGray4& epd) {
             }
         }
 
-        // Allow user to abort portal cleanly with [2] KEY1 (GPIO4)
-        if (digitalRead(PIN_BTN_KEY1) == LOW) {
+        // Allow user to abort portal cleanly with either White button (KEY1 or KEY2)
+        if (digitalRead(PIN_BTN_KEY1) == LOW || digitalRead(PIN_BTN_KEY2) == LOW) {
             delay(40);
-            if (digitalRead(PIN_BTN_KEY1) == LOW) {
+            if (digitalRead(PIN_BTN_KEY1) == LOW || digitalRead(PIN_BTN_KEY2) == LOW) {
                 break;
             }
         }
