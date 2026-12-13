@@ -13,7 +13,7 @@
 #include <string.h>
 
 static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
-static constexpr uint16_t WEATHER_VERSION = 8;
+static constexpr uint16_t WEATHER_VERSION = 9;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -136,13 +136,13 @@ static bool syncNtpToRtc() {
 }
 
 static bool fetchOpenMeteoWeather(WeatherCache& next) {
-    char url[420];
+    char url[460];
     snprintf(
         url, sizeof(url),
         "http://api.open-meteo.com/v1/forecast"
         "?latitude=%.3f&longitude=%.3f"
         "&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
-        "&hourly=temperature_2m,weather_code,wind_speed_10m"
+        "&hourly=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m"
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum"
         "&past_days=2&forecast_days=7&timezone=Europe%%2FParis",
         LA_BAULE_LAT, LA_BAULE_LON);
@@ -178,6 +178,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     filter["hourly"]["temperature_2m"]      = true;
     filter["hourly"]["weather_code"]        = true;
     filter["hourly"]["wind_speed_10m"]      = true;
+    filter["hourly"]["wind_direction_10m"]  = true;
     filter["daily"]["time"]                 = true;
     filter["daily"]["weather_code"]         = true;
     filter["daily"]["temperature_2m_max"]   = true;
@@ -211,6 +212,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     JsonArrayConst hTemp = hourly["temperature_2m"];
     JsonArrayConst hCode = hourly["weather_code"];
     JsonArrayConst hWind = hourly["wind_speed_10m"];
+    JsonArrayConst hWdir = hourly["wind_direction_10m"];
     if (!hTemp.isNull() && !hCode.isNull() && hTemp.size() >= 72 && hCode.size() >= 72) {
         for (int h = 0; h < 24; ++h) {
             const float t = hTemp[48 + h] | 0.0f;
@@ -222,12 +224,20 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
         next.hourly7dValid = (hCode.size() >= 216);
         if (next.hourly7dValid) {
             const bool hasWind = (!hWind.isNull() && hWind.size() >= 216);
+            const bool hasWdir = (!hWdir.isNull() && hWdir.size() >= 216);
             for (int d = 0; d < 7; ++d) {
                 for (int h = 0; h < 24; ++h) {
                     const size_t idx = static_cast<size_t>(48 + d * 24 + h);
                     next.hourlyWmo7d[d][h]  = static_cast<uint8_t>(hCode[idx] | 0);
                     const float w = hasWind ? (hWind[idx] | 0.0f) : 0.0f;
                     next.hourlyWind7d[d][h] = static_cast<uint8_t>(constrain(static_cast<int>(roundf(w)), 0, 200));
+                    if (hasWdir && !hWdir[idx].isNull()) {
+                        int deg = static_cast<int>(roundf(hWdir[idx] | 0.0f)) % 360;
+                        if (deg < 0) deg += 360;
+                        next.hourlyWindDir8_7d[d][h] = static_cast<uint8_t>(((deg + 22) / 45) % 8);
+                    } else {
+                        next.hourlyWindDir8_7d[d][h] = 255;
+                    }
                 }
             }
         }
@@ -479,6 +489,11 @@ const char* degToFrenchCompass(int16_t deg) {
     int d = deg % 360;
     if (d < 0) d += 360;
     return kDirs[((d + 22) / 45) % 8];
+}
+
+const char* windOctantToFrench(uint8_t oct) {
+    static const char* kDirs[8] = { "N", "NE", "E", "SE", "S", "SO", "O", "NO" };
+    return (oct < 8) ? kDirs[oct] : "";
 }
 
 bool isRainyWmo(uint8_t code) {

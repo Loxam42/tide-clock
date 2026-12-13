@@ -32,9 +32,10 @@ struct WeatherCache {
     uint8_t      hourlyWmo[24];
     bool         hourlyValid;
 
-    // 7-day hourly weather codes & wind speeds (Today..J+6)
+    // 7-day hourly weather codes, wind speeds & wind directions (Today..J+6)
     uint8_t      hourlyWmo7d[7][24];
     uint8_t      hourlyWind7d[7][24];
+    uint8_t      hourlyWindDir8_7d[7][24]; // 0..7 (N..NO), 255=unknown
     bool         hourly7dValid;
 
     // 48h heavy-rain runoff check (past 2 days precipitation sum)
@@ -79,4 +80,5 @@ void wifiDisconnectAndOff();
 
 const char* wmoToFrenchLabel(uint8_t code);
 const char* degToFrenchCompass(int16_t deg);
+const char* windOctantToFrench(uint8_t oct);
 bool        isRainyWmo(uint8_t code);

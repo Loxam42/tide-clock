@@ -281,4 +281,15 @@ void drawStarRating(Gray4Canvas& c, int16_t startX, int16_t cy, int16_t rOuter,
     }
 }
 
+void drawNoEntryIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, uint8_t color) {
+    if (r < 3) return;
+    c.fillCircle(cx, cy, r - 1, G_WHITE);
+    c.drawCircle(cx, cy, r, color);
+    c.drawCircle(cx, cy, r - 1, color);
+    const int16_t d = static_cast<int16_t>(roundf(static_cast<float>(r) * 0.68f));
+    c.drawLine(cx - d, cy - d, cx + d, cy + d, color);
+    c.drawLine(cx - d + 1, cy - d, cx + d, cy + d - 1, color);
+    c.drawLine(cx - d, cy - d + 1, cx + d - 1, cy + d, color);
+}
+
 } // namespace ui

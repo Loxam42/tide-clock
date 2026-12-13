@@ -26,9 +26,9 @@
 #define PIN_BAT_EN      21   // GPIO21: drive HIGH to sample, LOW before sleep
 
 // Physical User Buttons (Active-LOW with external pull-ups, RTC GPIOs 0..21)
-#define PIN_BTN_KEY0    3    // Green button (right) -> Enter card / validate / return
-#define PIN_BTN_KEY1    4    // White button (left)  -> Previous card / move up
-#define PIN_BTN_KEY2    5    // White button (middle)-> Next card / move down
+#define PIN_BTN_KEY0    3    // Green button         -> Active ONLY on Réglages (enter/validate)
+#define PIN_BTN_KEY1    4    // White button (next)  -> Next card / move down
+#define PIN_BTN_KEY2    5    // White button (prev)  -> Previous card / move up
 
 // Status LED, Buzzer, Serial Bridge & MicroSD
 #define PIN_LED         6    // Active-LOW onboard LED (keep HIGH when sleeping)

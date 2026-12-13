@@ -30,13 +30,14 @@ RTC_DATA_ATTR static uint8_t  rtcSettingsCursor   = 0;
 RTC_DATA_ATTR static time_t   rtcLastOnlineSync   = 0;
 RTC_DATA_ATTR static time_t   rtcLastOtaCheck     = 0;
 RTC_DATA_ATTR static bool     rtcLastSyncOk       = false;
+RTC_DATA_ATTR static float    rtcCoquesWakeHour   = -1.0f;
 
 enum WakeTrigger : uint8_t {
     WAKE_COLD_BOOT = 0,
     WAKE_TIMER,
-    WAKE_BTN_GREEN,      // KEY0 (GPIO3): Enter card / validate / return
-    WAKE_BTN_WHITE_PREV, // KEY1 (GPIO4): Previous card / move up in Settings
-    WAKE_BTN_WHITE_NEXT  // KEY2 (GPIO5): Next card / move down in Settings
+    WAKE_BTN_GREEN,      // KEY0 (GPIO3): Active ONLY on Settings card
+    WAKE_BTN_WHITE_PREV, // KEY2 (GPIO5): Previous card / move up in Settings
+    WAKE_BTN_WHITE_NEXT  // KEY1 (GPIO4): Next card / move down in Settings
 };
 
 static void initWatchdog() {
@@ -63,16 +64,17 @@ static WakeTrigger detectWakeTrigger() {
         rtc_gpio_deinit(static_cast<gpio_num_t>(PIN_BTN_KEY1));
         rtc_gpio_deinit(static_cast<gpio_num_t>(PIN_BTN_KEY2));
 
-        if (mask & (1ULL << PIN_BTN_KEY2)) return WAKE_BTN_WHITE_NEXT;
-        if (mask & (1ULL << PIN_BTN_KEY1)) return WAKE_BTN_WHITE_PREV;
+        // Invert the 2 white buttons everywhere: KEY1=Next/Down, KEY2=Prev/Up
+        if (mask & (1ULL << PIN_BTN_KEY1)) return WAKE_BTN_WHITE_NEXT;
+        if (mask & (1ULL << PIN_BTN_KEY2)) return WAKE_BTN_WHITE_PREV;
         if (mask & (1ULL << PIN_BTN_KEY0)) return WAKE_BTN_GREEN;
 
         // Fallback direct pin sample if wake pulse was very brief
-        pinMode(PIN_BTN_KEY2, INPUT);
         pinMode(PIN_BTN_KEY1, INPUT);
+        pinMode(PIN_BTN_KEY2, INPUT);
         pinMode(PIN_BTN_KEY0, INPUT);
-        if (digitalRead(PIN_BTN_KEY2) == LOW) return WAKE_BTN_WHITE_NEXT;
-        if (digitalRead(PIN_BTN_KEY1) == LOW) return WAKE_BTN_WHITE_PREV;
+        if (digitalRead(PIN_BTN_KEY1) == LOW) return WAKE_BTN_WHITE_NEXT;
+        if (digitalRead(PIN_BTN_KEY2) == LOW) return WAKE_BTN_WHITE_PREV;
         return WAKE_BTN_GREEN;
     }
     if (cause == ESP_SLEEP_WAKEUP_TIMER) {
@@ -310,19 +312,39 @@ void setup() {
     const bool isButtonWake = (trigger == WAKE_BTN_GREEN ||
                                trigger == WAKE_BTN_WHITE_PREV ||
                                trigger == WAKE_BTN_WHITE_NEXT);
-    if (isButtonWake) {
-        playButtonBeep();
-    }
-
-    Serial.printf("\n[BOOT #%lu] Trigger=%d\n",
-                  static_cast<unsigned long>(rtcBootCount), static_cast<int>(trigger));
 
     // 1. Initialize I2C & PCF8563 RTC -> POSIX system clock (CET/CEST DST)
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     Wire.setClock(I2C_FREQ_HZ);
 
     bool rtcNeedsNtp = false;
-    if (!rtcInitAndSyncSystemClock(rtcNeedsNtp)) {
+    const bool rtcOk = rtcInitAndSyncSystemClock(rtcNeedsNtp);
+
+    // Green button does NOTHING on Cards 1..5 (sleep straight back with 0 beep / 0 E-Ink refresh)
+    if (trigger == WAKE_BTN_GREEN && rtcActiveView != VIEW_SETTINGS) {
+        const time_t nowTmp = time(nullptr);
+        struct tm tmTmp = {};
+        localtime_r(&nowTmp, &tmTmp);
+        const int secIntoSlot = (tmTmp.tm_min % 30) * 60 + tmTmp.tm_sec;
+        int sleepSec = static_cast<int>(OFFLINE_REFRESH_INTERVAL_SEC) - secIntoSlot;
+        if (sleepSec < 60) sleepSec += static_cast<int>(OFFLINE_REFRESH_INTERVAL_SEC);
+        if (rtcCoquesWakeHour >= 0.0f) {
+            const float nowH = static_cast<float>(tmTmp.tm_hour) +
+                               static_cast<float>(tmTmp.tm_min) / 60.0f +
+                               static_cast<float>(tmTmp.tm_sec) / 3600.0f;
+            const int secsToDep = static_cast<int>((rtcCoquesWakeHour - nowH) * 3600.0f);
+            if (secsToDep > 60 && secsToDep < sleepSec) sleepSec = secsToDep;
+        }
+        enterDeepSleep(static_cast<uint32_t>(sleepSec));
+    }
+
+    if (isButtonWake) {
+        playButtonBeep();
+    }
+
+    Serial.printf("\n[BOOT #%lu] Trigger=%d\n",
+                  static_cast<unsigned long>(rtcBootCount), static_cast<int>(trigger));
+    if (!rtcOk) {
         Serial.println("[RTC] PCF8563 init failed; falling back to system clock.");
     }
     loadLastOtaCheckFromNvs();
@@ -367,46 +389,40 @@ void setup() {
         } else {
             rtcActiveView = (rtcActiveView + 1) % VIEW_COUNT;
         }
-    } else if (trigger == WAKE_BTN_GREEN) {
-        if (rtcActiveView == VIEW_DASHBOARD) {
-            rtcActiveView = VIEW_TIDES_5D;
-        } else if (rtcActiveView < VIEW_SETTINGS) {
-            rtcActiveView = VIEW_DASHBOARD;
+    } else if (trigger == WAKE_BTN_GREEN && rtcActiveView == VIEW_SETTINGS) {
+        if (!rtcSettingsEntered) {
+            rtcSettingsEntered = true;
+            rtcSettingsCursor  = 0;
         } else {
-            if (!rtcSettingsEntered) {
-                rtcSettingsEntered = true;
-                rtcSettingsCursor  = 0;
-            } else {
-                switch (rtcSettingsCursor) {
-                    case 0: // Synchroniser maintenant (Météo + OTA)
-                        manualSyncRequested = true;
-                        rtcSettingsEntered  = false;
-                        rtcActiveView       = VIEW_DASHBOARD;
-                        break;
-                    case 1: // Configurer le Wi-Fi (portail captif)
-                        if (epdReady) {
-                            portalConnected = runWifiSetupPortal(epd);
-                        }
-                        rtcSettingsEntered = false;
-                        if (portalConnected) {
-                            rtcActiveView = VIEW_DASHBOARD;
-                        } else {
-                            snprintf(settingsNotice, sizeof(settingsNotice), "Portail Wi-Fi fermé");
-                        }
-                        break;
-                    case 2: // Oublier le Wi-Fi
-                        forgetWifiCredentials();
-                        rtcLastSyncOk      = false;
-                        rtcSettingsEntered = false;
-                        snprintf(settingsNotice, sizeof(settingsNotice),
-                                 "Réseau Wi-Fi oublié (hors-ligne)");
-                        break;
-                    case 3: // Retour à l'accueil
-                    default:
-                        rtcSettingsEntered = false;
-                        rtcActiveView      = VIEW_DASHBOARD;
-                        break;
-                }
+            switch (rtcSettingsCursor) {
+                case 0: // Synchroniser maintenant (Météo + OTA)
+                    manualSyncRequested = true;
+                    rtcSettingsEntered  = false;
+                    rtcActiveView       = VIEW_DASHBOARD;
+                    break;
+                case 1: // Configurer le Wi-Fi (portail captif)
+                    if (epdReady) {
+                        portalConnected = runWifiSetupPortal(epd);
+                    }
+                    rtcSettingsEntered = false;
+                    if (portalConnected) {
+                        rtcActiveView = VIEW_DASHBOARD;
+                    } else {
+                        snprintf(settingsNotice, sizeof(settingsNotice), "Portail Wi-Fi fermé");
+                    }
+                    break;
+                case 2: // Oublier le Wi-Fi
+                    forgetWifiCredentials();
+                    rtcLastSyncOk      = false;
+                    rtcSettingsEntered = false;
+                    snprintf(settingsNotice, sizeof(settingsNotice),
+                             "Réseau Wi-Fi oublié (hors-ligne)");
+                    break;
+                case 3: // Retour à l'accueil
+                default:
+                    rtcSettingsEntered = false;
+                    rtcActiveView      = VIEW_DASHBOARD;
+                    break;
             }
         }
     }
@@ -478,6 +494,10 @@ void setup() {
                               (nowUtc - weather.fetchedAtUtc) <= WEATHER_MAX_AGE_SEC;
     computeAstronomy(nowUtc, dash.astro);
     computeOrLoadTides(nowUtc, &weather, weatherFresh, dash.tides);
+    rtcCoquesWakeHour = (dash.tides.valid && dash.tides.coques.todayIsBest &&
+                         dash.tides.coques.hasHighCoeff && isCoquesSafeForChime(dash))
+                            ? dash.tides.coques.todayBestDepHour
+                            : -1.0f;
 
     if (dash.tides.valid && dash.tides.coques.bestIndex >= 0) {
         const CoquesSlot& best = dash.tides.coques.slots[dash.tides.coques.bestIndex];

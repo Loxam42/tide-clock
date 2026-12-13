@@ -60,9 +60,10 @@ struct BoatTourSlot {
     uint8_t day;
     uint8_t weekday;
     float   startHour;
-    float   endHour;   // >= startHour + 3.0f, up to tide close - 30min buffer (no buffer if <= 3h)
+    float   endHour;   // Longest safe contiguous window >= 3h within daylight & tide limits
     uint8_t avgWindKmh;
-    float   avgWaveM;  // Average swell height (m), or < 0 if unknown
+    uint8_t windDirOct; // 0..7 (N..NO), 255=unknown
+    float   avgWaveM;   // Average swell height (m), or < 0 if unknown
     uint8_t maxWmo;
     bool    dryWeather;
     bool    unsafeWeek; // True if tide windows existed in 5d, but all were unsafe (swell/wind/rain)
@@ -79,6 +80,7 @@ struct HobieCatSlot {
     float   pmHour;      // Associated Pleine Mer hour
     float   minHeightM;  // Min tide height at start/end (beach launch/return)
     uint8_t avgWindKmh;
+    uint8_t windDirOct;  // 0..7 (N..NO), 255=unknown
     float   avgWaveM;    // Average swell height (m), or < 0 if unknown
     uint8_t maxWmo;
     bool    dryWeather;
@@ -93,20 +95,41 @@ struct PortAccessWindow {
     bool  endsAfterMidnight;    // true if still open at 24h00
 };
 
+struct DayWindSummary {
+    uint8_t avgWindKmh;
+    uint8_t dirOctant; // 0..7 (N..NO), 255=unknown
+};
+
+// Drawback / restriction codes for 5-day detail cards
+enum OutingDrawback : uint8_t {
+    DRAWBACK_NONE          = 0,
+    DRAWBACK_LUNCH         = 1, // Touches 12h-14h
+    DRAWBACK_LIGHT_RAIN    = 2, // Bruine / petite averse
+    DRAWBACK_HEAVY_RAIN    = 3, // Pluie modérée/forte / orage -> Don't sign
+    DRAWBACK_HIGH_WIND     = 4, // Vent excessif -> Don't sign
+    DRAWBACK_HIGH_WAVE     = 5, // Houle excessive -> Don't sign
+    DRAWBACK_LOW_WIND      = 6, // Vent très faible (Hobie Cat)
+    DRAWBACK_NO_DAYLIGHT   = 7, // Strict: aucune fenêtre de jour
+    DRAWBACK_PORT_TOO_SHORT = 8 // Strict: port ouvert < 3h de jour
+};
+
 struct CoquesDayDetail {
     uint8_t dayIdx;
     uint8_t month;
     uint8_t day;
     uint8_t weekday;
     uint8_t coeff;
-    uint8_t stars;
+    uint8_t stars;        // 0 = Don't sign, 1..3 = stars
     uint8_t weatherWmo;
     uint8_t avgWindKmh;
-    uint8_t status; // 0=OK, 1=Passee, 2=Repas 12h-14h, 3=Hors jour, 4=Pluie, 5=Bruine
+    uint8_t windDirOct;   // 0..7 (N..NO), 255=unknown
+    uint8_t drawbackCode; // OutingDrawback
     float   depHour;
     float   bmHour;
     float   bmHeightM;
-    bool    eligible;
+    bool    lunchOverlap;
+    bool    alreadyPassed;
+    bool    eligible;     // True when daylight + tide ok & not heavy rain (stars >= 1)
     bool    isBestDay;
 };
 
@@ -117,12 +140,15 @@ struct BoatDayDetail {
     uint8_t          weekday;
     uint8_t          portWinCount;
     PortAccessWindow portWins[3];
+    uint8_t          stars;        // 0 = Don't sign, 1..3 = stars
     float            startHour;
     float            endHour;
     uint8_t          avgWindKmh;
+    uint8_t          windDirOct;   // 0..7 (N..NO), 255=unknown
     float            avgWaveM;
     uint8_t          maxWmo;
-    uint8_t          status; // 0=OK, 1=Pas de 3h, 2=Pluie, 3=Vent fort, 4=Houle, 5=Passee
+    uint8_t          drawbackCode; // OutingDrawback
+    bool             alreadyPassed;
     bool             eligible;
     bool             isBestDay;
 };
@@ -132,14 +158,18 @@ struct HobieDayDetail {
     uint8_t month;
     uint8_t day;
     uint8_t weekday;
+    uint8_t stars;        // 0 = Don't sign, 1..3 = stars
     float   pmHour;
     float   startHour;
     float   endHour;
     float   minHeightM;
     uint8_t avgWindKmh;
+    uint8_t windDirOct;   // 0..7 (N..NO), 255=unknown
     float   avgWaveM;
     uint8_t maxWmo;
-    uint8_t status; // 0=OK, 1=Repas, 2=Hors jour, 3=Pluie, 4=Vent fort, 5=Houle, 6=Passee
+    uint8_t drawbackCode; // OutingDrawback
+    bool    lunchOverlap;
+    bool    alreadyPassed;
     bool    eligible;
     bool    isBestDay;
 };
@@ -168,6 +198,7 @@ struct TideSnapshot {
     CoquesPlan         coques;
     HobieCatSlot       hobieCat;
     PortAccessInfo     portPouliguen;
+    DayWindSummary     dayWind[DETAIL_PLAN_DAYS];
     CoquesDayDetail    coquesDays[DETAIL_PLAN_DAYS];
     BoatDayDetail      boatDays[DETAIL_PLAN_DAYS];
     HobieDayDetail     hobieDays[DETAIL_PLAN_DAYS];

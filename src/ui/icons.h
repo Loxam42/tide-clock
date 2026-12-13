@@ -33,4 +33,7 @@ void drawStarOutlineIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter,
 void drawStarRating(Gray4Canvas& c, int16_t startX, int16_t cy, int16_t rOuter,
                     uint8_t filledCount, uint8_t totalCount = 3, uint8_t color = G_BLACK);
 
+// Crisp "Don't / Prohibited" sign (circle with diagonal bar)
+void drawNoEntryIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t r, uint8_t color = G_BLACK);
+
 } // namespace ui
