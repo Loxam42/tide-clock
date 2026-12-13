@@ -251,4 +251,34 @@ void drawStarIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_
     }
 }
 
+void drawStarOutlineIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_t color) {
+    const float rInner = static_cast<float>(rOuter) * 0.42f;
+    int16_t px[10];
+    int16_t py[10];
+    for (int i = 0; i < 10; ++i) {
+        const float angle = -static_cast<float>(M_PI) / 2.0f +
+                            static_cast<float>(i) * (static_cast<float>(M_PI) / 5.0f);
+        const float rad = (i & 1) ? rInner : static_cast<float>(rOuter);
+        px[i] = cx + static_cast<int16_t>(roundf(cosf(angle) * rad));
+        py[i] = cy + static_cast<int16_t>(roundf(sinf(angle) * rad));
+    }
+    for (int i = 0; i < 10; ++i) {
+        const int next = (i + 1) % 10;
+        c.drawLine(px[i], py[i], px[next], py[next], color);
+    }
+}
+
+void drawStarRating(Gray4Canvas& c, int16_t startX, int16_t cy, int16_t rOuter,
+                    uint8_t filledCount, uint8_t totalCount, uint8_t color) {
+    const int16_t step = rOuter * 2 + 2;
+    for (uint8_t i = 0; i < totalCount; ++i) {
+        const int16_t sx = startX + rOuter + static_cast<int16_t>(i) * step;
+        if (i < filledCount) {
+            drawStarIcon(c, sx, cy, rOuter, color);
+        } else {
+            drawStarOutlineIcon(c, sx, cy, rOuter, color);
+        }
+    }
+}
+
 } // namespace ui

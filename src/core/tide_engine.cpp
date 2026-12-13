@@ -163,9 +163,12 @@ static void evaluateCoquesWeek(TideSnapshot& snap, const WeatherCache* weather,
             cand.depHour         = depH;
             cand.bmHour          = bmH;
             cand.bmHeightM       = ev.heightM;
-            cand.isBest          = false;
-            cand.lightRainFallback = isRain;
-            cand.weatherWmo      = maxWmo;
+            cand.isBest            = false;
+            cand.lightRainFallback   = isRain;
+            cand.weatherWmo          = maxWmo;
+            cand.stars               = (!isRain && (coeff >= 75 || (coeff >= 65 && (!weatherFresh || maxWmo <= 2))))
+                                           ? 3
+                                           : (((!isRain && coeff >= 55) || (isRain && coeff >= 65)) ? 2 : 1);
 
             if (!isRain) {
                 if (!foundDayDry || sc > bestDryScore) {
@@ -392,6 +395,21 @@ static float approxDayHeight(const TideSnapshot& snap, int dIdx, float localHour
     return pts[n - 1].m;
 }
 
+static uint8_t outingAvgWindKmh(int dayIdx, float startH, float endH,
+                                const WeatherCache* weather, bool weatherFresh) {
+    if (!weatherFresh || !weather || !weather->hourly7dValid) return 0;
+    if (dayIdx < 0 || dayIdx >= 7) return 0;
+
+    const int hStart = constrain(static_cast<int>(floorf(startH)), 0, 23);
+    const int hEnd   = constrain(static_cast<int>(ceilf(endH)), hStart, 23);
+    int sum = 0, cnt = 0;
+    for (int h = hStart; h <= hEnd; ++h) {
+        sum += weather->hourlyWind7d[dayIdx][h];
+        ++cnt;
+    }
+    return (cnt > 0) ? static_cast<uint8_t>(sum / cnt) : 0;
+}
+
 static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather,
                                  bool weatherFresh) {
     BoatTourSlot& best = snap.portPouliguen.bestTour3h;
@@ -402,38 +420,138 @@ static void evaluateBestBoatTour(TideSnapshot& snap, const WeatherCache* weather
 
     for (int dIdx = 0; dIdx < 7; ++dIdx) {
         const CompactTideDayMeta& d = snap.days[dIdx];
-        const float minStart = (dIdx == 0)
-                                   ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.5f)
-                                   : d.sunriseLocalH;
-        const float maxStart = d.sunsetLocalH - 3.0f;
-        if (maxStart < minStart) continue;
+        const float minDayStart = (dIdx == 0)
+                                      ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.5f)
+                                      : d.sunriseLocalH;
 
-        // Round minStart up to next clean 15-min mark
-        float t = ceilf(minStart * 4.0f) * 0.25f;
-        for (; t <= maxStart + 0.01f; t += 0.25f) {
-            const float hStart = approxDayHeight(snap, dIdx, t);
-            const float hEnd   = approxDayHeight(snap, dIdx, t + 3.0f);
-            if (hStart < thr || hEnd < thr) continue;
+        // Scan 15-min interpolated port-open intervals [openH, closeH] for day dIdx
+        constexpr float dt = 0.25f;
+        bool inOpen = (approxDayHeight(snap, dIdx, 0.0f) >= thr);
+        float openH = inOpen ? 0.0f : 0.0f;
 
-            const uint8_t maxWmo = outingMaxWmo(dIdx, t, t + 3.0f, weather, weatherFresh);
-            const bool isDry = !isRainyWmo(maxWmo);
-            const float clearance = min(hStart - thr, hEnd - thr);
+        for (int step = 0; step < 96; ++step) {
+            const float t0 = static_cast<float>(step) * dt;
+            const float t1 = t0 + dt;
+            const float h0 = approxDayHeight(snap, dIdx, t0);
+            const float h1 = approxDayHeight(snap, dIdx, t1);
 
-            const float score = (isDry ? 50.0f : 0.0f)
-                              + min(clearance, 1.5f) * 4.0f
-                              - static_cast<float>(dIdx) * 3.0f
-                              - fabsf((t + 1.5f) - 13.5f) * 0.25f;
+            if (!inOpen && h0 < thr && h1 >= thr) {
+                const float frac = (thr - h0) / fmaxf(0.0001f, h1 - h0);
+                openH  = t0 + frac * dt;
+                inOpen = true;
+            } else if (inOpen && ((h0 >= thr && h1 < thr) || step == 95)) {
+                float closeH = 24.0f;
+                if (h0 >= thr && h1 < thr) {
+                    const float frac = (h0 - thr) / fmaxf(0.0001f, h0 - h1);
+                    closeH = t0 + frac * dt;
+                }
+                inOpen = false;
 
-            if (!best.valid || score > bestScore) {
-                bestScore       = score;
-                best.dayIdx     = static_cast<uint8_t>(dIdx);
-                best.month      = d.month;
-                best.day        = d.day;
-                best.weekday    = d.weekday;
-                best.startHour  = t;
-                best.endHour    = t + 3.0f;
-                best.dryWeather = isDry;
-                best.valid      = true;
+                const float effStart = fmaxf(openH, minDayStart);
+                const float rawEnd   = fminf(closeH, d.sunsetLocalH);
+                if ((rawEnd - effStart) < 3.0f) continue;
+
+                // At least 3h; if tide allows more, extend up to closeH - 30min buffer (capped at sunset)
+                const float bufferedClose = closeH - 0.5f;
+                float endH = fminf(d.sunsetLocalH, fmaxf(effStart + 3.0f, bufferedClose));
+                endH = fminf(endH, rawEnd);
+                const float durH = endH - effStart;
+
+                const uint8_t maxWmo  = outingMaxWmo(dIdx, effStart, endH, weather, weatherFresh);
+                const uint8_t avgWind = outingAvgWindKmh(dIdx, effStart, endH, weather, weatherFresh);
+                const bool isDry      = !isRainyWmo(maxWmo);
+
+                float score = (isDry ? 60.0f : 0.0f)
+                            + ((weatherFresh && maxWmo <= 2) ? 18.0f : 0.0f)
+                            + fminf(durH - 3.0f, 3.0f) * 3.5f
+                            - static_cast<float>(dIdx) * 1.8f;
+                if (weatherFresh && avgWind > 0) {
+                    if (avgWind <= 18)      score += 15.0f;
+                    else if (avgWind <= 28) score += 6.0f;
+                    else                    score -= static_cast<float>(avgWind - 28) * 1.5f;
+                }
+
+                if (!best.valid || score > bestScore) {
+                    bestScore       = score;
+                    best.dayIdx     = static_cast<uint8_t>(dIdx);
+                    best.month      = d.month;
+                    best.day        = d.day;
+                    best.weekday    = d.weekday;
+                    best.startHour  = effStart;
+                    best.endHour    = endH;
+                    best.avgWindKmh = avgWind;
+                    best.maxWmo     = maxWmo;
+                    best.dryWeather = isDry;
+                    best.valid      = true;
+                }
+            }
+        }
+    }
+}
+
+static void evaluateBestHobieCat(TideSnapshot& snap, const WeatherCache* weather,
+                                 bool weatherFresh) {
+    HobieCatSlot& best = snap.hobieCat;
+    best = {};
+    float bestScore = -99999.0f;
+
+    for (int dIdx = 0; dIdx < 7; ++dIdx) {
+        const CompactTideDayMeta& d = snap.days[dIdx];
+        const float minDayStart = (dIdx == 0)
+                                      ? fmaxf(d.sunriseLocalH, snap.nowLocalHour + 0.5f)
+                                      : d.sunriseLocalH;
+
+        for (int e = 0; e < d.numEvents; ++e) {
+            const CompactTideEvent& ev = d.events[e];
+            if (!ev.isHigh) continue;
+
+            // Scan 2h windows centered around Pleine Mer [pm - 1.5h .. pm - 0.5h]
+            for (float offset = -1.5f; offset <= -0.49f; offset += 0.25f) {
+                const float tStart = ev.localHour + offset;
+                const float tEnd   = tStart + 2.0f;
+
+                if (tStart < minDayStart || tEnd > d.sunsetLocalH) continue;
+                // Strictly out of lunch hours (12h00..14h00)
+                if (tStart < COQUES_LUNCH_END_H && tEnd > COQUES_LUNCH_START_H) continue;
+
+                const float hStart = approxDayHeight(snap, dIdx, tStart);
+                const float hEnd   = approxDayHeight(snap, dIdx, tEnd);
+                const float minH   = fminf(hStart, hEnd);
+
+                // Water must remain almost high at both departure and return to avoid rolling on beach
+                if (minH < (ev.heightM - 0.70f)) continue;
+
+                const uint8_t maxWmo  = outingMaxWmo(dIdx, tStart, tEnd, weather, weatherFresh);
+                const uint8_t avgWind = outingAvgWindKmh(dIdx, tStart, tEnd, weather, weatherFresh);
+                const bool isDry      = !isRainyWmo(maxWmo);
+
+                float score = (isDry ? 65.0f : 0.0f)
+                            + ((weatherFresh && maxWmo <= 2) ? 20.0f : 0.0f)
+                            + minH * 4.0f
+                            - static_cast<float>(dIdx) * 1.5f;
+
+                // Hobie Cat wants a nice sailing breeze (~10..28 km/h), not a storm or flat calm
+                if (weatherFresh && avgWind > 0) {
+                    if (avgWind >= 10 && avgWind <= 28) score += 18.0f;
+                    else if (avgWind >= 6)              score += 7.0f;
+                    else if (avgWind > 36)              score -= static_cast<float>(avgWind - 36) * 2.5f;
+                }
+
+                if (!best.valid || score > bestScore) {
+                    bestScore       = score;
+                    best.dayIdx     = static_cast<uint8_t>(dIdx);
+                    best.month      = d.month;
+                    best.day        = d.day;
+                    best.weekday    = d.weekday;
+                    best.startHour  = tStart;
+                    best.endHour    = tEnd;
+                    best.pmHour     = ev.localHour;
+                    best.minHeightM = minH;
+                    best.avgWindKmh = avgWind;
+                    best.maxWmo     = maxWmo;
+                    best.dryWeather = isDry;
+                    best.valid      = true;
+                }
             }
         }
     }
@@ -534,6 +652,7 @@ bool computeOrLoadTides(time_t nowUtc, const WeatherCache* weather,
     evaluateCoquesWeek(out, weather, weatherFresh);
     evaluatePortPouliguen(out);
     evaluateBestBoatTour(out, weather, weatherFresh);
+    evaluateBestHobieCat(out, weather, weatherFresh);
     out.valid = true;
     return true;
 }

@@ -371,8 +371,24 @@ void setup() {
         const CoquesSlot& best = dash.tides.coques.slots[dash.tides.coques.bestIndex];
         char depStr[8];
         formatFrenchHour(best.depHour, depStr, sizeof(depStr));
-        Serial.printf("[COQUES] Slots=%u | Best: %02d/%02d Dep=%s C.%u\n",
-                      dash.tides.coques.count, best.day, best.month, depStr, best.coeff);
+        Serial.printf("[COQUES] Slots=%u | Best: %02d/%02d Dep=%s C.%u Stars=%u\n",
+                      dash.tides.coques.count, best.day, best.month, depStr, best.coeff, best.stars);
+    }
+    if (dash.tides.valid && dash.tides.hobieCat.valid) {
+        const HobieCatSlot& hc = dash.tides.hobieCat;
+        char sStr[8], eStr[8];
+        formatFrenchHour(hc.startHour, sStr, sizeof(sStr));
+        formatFrenchHour(hc.endHour, eStr, sizeof(eStr));
+        Serial.printf("[HOBIE] Best: %02d/%02d %s-%s (minH=%.1fm wind=%u wmo=%u)\n",
+                      hc.day, hc.month, sStr, eStr, hc.minHeightM, hc.avgWindKmh, hc.maxWmo);
+    }
+    if (dash.tides.valid && dash.tides.portPouliguen.bestTour3h.valid) {
+        const BoatTourSlot& bt = dash.tides.portPouliguen.bestTour3h;
+        char sStr[8], eStr[8];
+        formatFrenchHour(bt.startHour, sStr, sizeof(sStr));
+        formatFrenchHour(bt.endHour, eStr, sizeof(eStr));
+        Serial.printf("[BOAT] Best: %02d/%02d %s-%s (wind=%u wmo=%u dry=%d)\n",
+                      bt.day, bt.month, sStr, eStr, bt.avgWindKmh, bt.maxWmo, bt.dryWeather);
     }
 
     // 8. Render & refresh E-Ink display, then put panel to sleep

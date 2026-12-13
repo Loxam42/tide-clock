@@ -13,7 +13,7 @@
 #include <string.h>
 
 static constexpr uint32_t WEATHER_MAGIC   = 0x4C425733; // "LBW3"
-static constexpr uint16_t WEATHER_VERSION = 6;
+static constexpr uint16_t WEATHER_VERSION = 7;
 static constexpr const char* NVS_NS_METEO = "meteo";
 static constexpr const char* NVS_NS_SYS   = "sys";
 
@@ -142,7 +142,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
         "http://api.open-meteo.com/v1/forecast"
         "?latitude=%.3f&longitude=%.3f"
         "&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
-        "&hourly=temperature_2m,weather_code"
+        "&hourly=temperature_2m,weather_code,wind_speed_10m"
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum"
         "&past_days=2&forecast_days=7&timezone=Europe%%2FParis",
         LA_BAULE_LAT, LA_BAULE_LON);
@@ -177,6 +177,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     filter["current"]["wind_direction_10m"] = true;
     filter["hourly"]["temperature_2m"]      = true;
     filter["hourly"]["weather_code"]        = true;
+    filter["hourly"]["wind_speed_10m"]      = true;
     filter["daily"]["time"]                 = true;
     filter["daily"]["weather_code"]         = true;
     filter["daily"]["temperature_2m_max"]   = true;
@@ -209,6 +210,7 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
     // Hourly array has 2 past days (48h) + 7 forecast days (168h): Today..J+6 starts at [48]
     JsonArrayConst hTemp = hourly["temperature_2m"];
     JsonArrayConst hCode = hourly["weather_code"];
+    JsonArrayConst hWind = hourly["wind_speed_10m"];
     if (!hTemp.isNull() && !hCode.isNull() && hTemp.size() >= 72 && hCode.size() >= 72) {
         for (int h = 0; h < 24; ++h) {
             const float t = hTemp[48 + h] | 0.0f;
@@ -219,9 +221,13 @@ static bool fetchOpenMeteoWeather(WeatherCache& next) {
 
         next.hourly7dValid = (hCode.size() >= 216);
         if (next.hourly7dValid) {
+            const bool hasWind = (!hWind.isNull() && hWind.size() >= 216);
             for (int d = 0; d < 7; ++d) {
                 for (int h = 0; h < 24; ++h) {
-                    next.hourlyWmo7d[d][h] = static_cast<uint8_t>(hCode[48 + d * 24 + h] | 0);
+                    const size_t idx = static_cast<size_t>(48 + d * 24 + h);
+                    next.hourlyWmo7d[d][h]  = static_cast<uint8_t>(hCode[idx] | 0);
+                    const float w = hasWind ? (hWind[idx] | 0.0f) : 0.0f;
+                    next.hourlyWind7d[d][h] = static_cast<uint8_t>(constrain(static_cast<int>(roundf(w)), 0, 200));
                 }
             }
         }

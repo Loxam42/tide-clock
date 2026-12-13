@@ -550,116 +550,147 @@ const char* pickCoquesQuip(const CoquesSlot& sl, uint32_t& usedMask, bool weathe
     return "Créneau sec entre deux marées";
 }
 
-void drawPortPouliguenCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16_t h,
-                           const PortAccessInfo& port) {
-    if (h < 56 || !port.valid) return;
+void formatSlotDayLabel(uint8_t dayIdx, uint8_t weekday, uint8_t day,
+                        char* out, size_t len) {
+    if (dayIdx == 0) snprintf(out, len, "Auj.");
+    else if (dayIdx == 1) snprintf(out, len, "Dem.");
+    else snprintf(out, len, "%s %d", kWeekdaysShort[weekday % 7], day);
+}
 
-    drawThickRoundRect(c, x, y, w, h, 9, G_BLACK, 2);
-    c.fillRoundRect(x + 2, y + 2, w - 4, 24, 7, G_LIGHT_GRAY);
-    drawTextFR(c, x + 10, y + 18, &InterBold12px, G_BLACK, "PORT DU POULIGUEN");
-
-    const char* badgeTxt = port.openNow ? "OUVERT" : "FERMÉ";
-    if (port.openNow) {
-        c.fillRoundRect(x + w - 68, y + 5, 60, 18, 4, G_BLACK);
-        drawCenteredTextFR(c, x + w - 38, y + 18, &InterBold12px, G_WHITE, badgeTxt);
-    } else {
-        c.fillRoundRect(x + w - 68, y + 5, 60, 18, 4, G_WHITE);
-        c.drawRoundRect(x + w - 68, y + 5, 60, 18, 4, G_BLACK);
-        drawCenteredTextFR(c, x + w - 38, y + 18, &InterBold12px, G_BLACK, badgeTxt);
+void formatContextWeatherDesc(uint8_t wmo, bool weatherFresh, uint8_t avgWindKmh,
+                              char* out, size_t len) {
+    if (!weatherFresh) {
+        out[0] = '\0';
+        return;
     }
+    const char* sky = "Sec";
+    if (isRainyWmo(wmo)) sky = "Risque d'averse";
+    else if (wmo == 0)   sky = "Grand soleil";
+    else if (wmo <= 2)   sky = "Éclaircies";
+    else                 sky = "Ciel sec";
 
-    char nextStr[8], winSummary[56];
-    formatFrenchHour(port.nextEventHour, nextStr, sizeof(nextStr));
-    if (port.count == 0) {
-        snprintf(winSummary, sizeof(winSummary), "Aucun passage aujourd'hui");
-    } else if (port.count == 1) {
-        formatPortWin(port.windows[0], winSummary, sizeof(winSummary), (h < 112));
+    if (avgWindKmh > 0) {
+        snprintf(out, len, "%s, vent %u km/h", sky, avgWindKmh);
     } else {
-        char w0[20], w1[20];
-        formatPortWin(port.windows[0], w0, sizeof(w0), (h < 112));
-        formatPortWin(port.windows[1], w1, sizeof(w1), (h < 112));
-        snprintf(winSummary, sizeof(winSummary), "%s  ·  %s", w0, w1);
-    }
-
-    const int16_t bodyTop = y + 28;
-    const int16_t bodyH   = h - 30;
-
-    if (h >= 112) {
-        char statusBuf[56];
-        if (port.openNow) {
-            snprintf(statusBuf, sizeof(statusBuf),
-                     port.nextEventTomorrow ? "Entrée / sortie libre (dem. %s)"
-                                            : "Entrée / sortie jusqu'à %s",
-                     nextStr);
-        } else {
-            snprintf(statusBuf, sizeof(statusBuf),
-                     port.nextEventTomorrow ? "Ouvre demain à %s"
-                                            : "Prochaine ouverture %s",
-                     nextStr);
-        }
-        drawTextFR(c, x + 12, bodyTop + 18, &InterBold14px, G_BLACK, statusBuf);
-
-        char passBuf[72];
-        snprintf(passBuf, sizeof(passBuf), "Passages : %s", winSummary);
-        drawTextFR(c, x + 12, bodyTop + 37, &InterRegular11px, G_DARK_GRAY, passBuf);
-
-        if (port.bestTour3h.valid) {
-            const BoatTourSlot& bt = port.bestTour3h;
-            const int16_t ty = bodyTop + 44;
-            const int16_t th = (y + h - 8) - ty;
-            if (th >= 38) {
-                c.fillRoundRect(x + 10, ty, w - 20, th, 7, G_WHITE);
-                c.drawRoundRect(x + 10, ty, w - 20, th, 7, G_BLACK);
-                ui::drawStarIcon(c, x + 22, ty + 14, 4, G_DARK_GRAY);
-                drawTextFR(c, x + 31, ty + 18, &InterBold12px, G_DARK_GRAY, "Meilleure sortie");
-
-                char sStr[8], eStr[8], tourBuf[48];
-                formatFrenchHour(bt.startHour, sStr, sizeof(sStr));
-                formatFrenchHour(bt.endHour, eStr, sizeof(eStr));
-                snprintf(tourBuf, sizeof(tourBuf), "%s %d · %s - %s",
-                         kWeekdaysShort[bt.weekday % 7], bt.day, sStr, eStr);
-                drawTextFR(c, x + 20, ty + min<int16_t>(39, th - 7),
-                           &InterBold14px, G_BLACK, tourBuf);
-            }
-        }
-    } else if (h >= 82) {
-        char statusBuf[48];
-        if (port.openNow) {
-            snprintf(statusBuf, sizeof(statusBuf),
-                     port.nextEventTomorrow ? "Ouvert (ferme dem. %s)"
-                                            : "Ouvert jusqu'à %s",
-                     nextStr);
-        } else {
-            snprintf(statusBuf, sizeof(statusBuf),
-                     port.nextEventTomorrow ? "Ouvre demain à %s"
-                                            : "Ouvre à %s",
-                     nextStr);
-        }
-        drawTextFR(c, x + 12, bodyTop + 19, &InterBold14px, G_BLACK, statusBuf);
-
-        char passBuf[64];
-        snprintf(passBuf, sizeof(passBuf), "Passages : %s", winSummary);
-        drawTextFR(c, x + 12, bodyTop + min<int16_t>(42, bodyH - 8),
-                   &InterRegular13px, G_DARK_GRAY, passBuf);
-    } else {
-        char compBuf[68];
-        if (port.openNow) {
-            snprintf(compBuf, sizeof(compBuf), "Jusqu'à %s · %s", nextStr, winSummary);
-        } else {
-            snprintf(compBuf, sizeof(compBuf), "Ouvre %s · %s", nextStr, winSummary);
-        }
-        drawTextFR(c, x + 10, bodyTop + bodyH / 2 + 5, &InterBold12px, G_BLACK, compBuf);
+        snprintf(out, len, "%s", sky);
     }
 }
 
-void drawCoquesAndPortColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
+void drawHobieCatCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16_t h,
+                      const HobieCatSlot& hc, bool weatherFresh) {
+    drawThickRoundRect(c, x, y, w, h, 9, G_BLACK, 2);
+    c.fillRoundRect(x + 2, y + 2, w - 4, 22, 7, G_LIGHT_GRAY);
+    drawTextFR(c, x + 10, y + 17, &InterBold12px, G_BLACK, "SORTIE EN HOBIE CAT");
+
+    if (!hc.valid) {
+        drawCenteredTextFR(c, x + w / 2, y + 48, &InterRegular13px, G_DARK_GRAY,
+                           "Aucun créneau eau haute hors 12h-14h");
+        return;
+    }
+
+    char dayStr[16], sStr[8], eStr[8], pmStr[8], mainLine[48], hTag[24];
+    formatSlotDayLabel(hc.dayIdx, hc.weekday, hc.day, dayStr, sizeof(dayStr));
+    formatFrenchHour(hc.startHour, sStr, sizeof(sStr));
+    formatFrenchHour(hc.endHour, eStr, sizeof(eStr));
+    formatFrenchHour(hc.pmHour, pmStr, sizeof(pmStr));
+
+    snprintf(mainLine, sizeof(mainLine), "%s · %s - %s", dayStr, sStr, eStr);
+    snprintf(hTag, sizeof(hTag), "Eau %.1fm", hc.minHeightM);
+
+    drawTextFR(c, x + 12, y + 43, &InterBold14px, G_BLACK, mainLine);
+    drawRightTextFR(c, x + w - 12, y + 43, &InterRegular11px, G_DARK_GRAY, hTag);
+
+    char wxDesc[40], reasonLine[72];
+    formatContextWeatherDesc(hc.maxWmo, weatherFresh, hc.avgWindKmh, wxDesc, sizeof(wxDesc));
+    if (wxDesc[0] != '\0') {
+        snprintf(reasonLine, sizeof(reasonLine), "Pleine mer %s · %s", pmStr, wxDesc);
+    } else {
+        snprintf(reasonLine, sizeof(reasonLine), "Pleine mer %s · Départ plage eau haute", pmStr);
+    }
+    drawTextFR(c, x + 12, y + 65, &InterRegular11px, G_DARK_GRAY, reasonLine);
+}
+
+void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16_t h,
+                          const PortAccessInfo& port, bool weatherFresh) {
+    if (!port.valid) return;
+
+    drawThickRoundRect(c, x, y, w, h, 9, G_BLACK, 2);
+    c.fillRoundRect(x + 2, y + 2, w - 4, 22, 7, G_LIGHT_GRAY);
+    drawTextFR(c, x + 10, y + 17, &InterBold12px, G_BLACK, "SORTIE EN BATEAU");
+
+    const char* badgeTxt = port.openNow ? "OUVERT" : "FERMÉ";
+    if (port.openNow) {
+        c.fillRoundRect(x + w - 66, y + 4, 58, 17, 4, G_BLACK);
+        drawCenteredTextFR(c, x + w - 37, y + 16, &InterBold12px, G_WHITE, badgeTxt);
+    } else {
+        c.fillRoundRect(x + w - 66, y + 4, 58, 17, 4, G_WHITE);
+        c.drawRoundRect(x + w - 66, y + 4, 58, 17, 4, G_BLACK);
+        drawCenteredTextFR(c, x + w - 37, y + 16, &InterBold12px, G_BLACK, badgeTxt);
+    }
+
+    // Row 1: Today's Port du Pouliguen access windows (NO "Prochaine ouverture")
+    char winSummary[48], portLine[72];
+    if (port.count == 0) {
+        snprintf(winSummary, sizeof(winSummary), "Aucun passage aujourd'hui");
+    } else if (port.count == 1) {
+        formatPortWin(port.windows[0], winSummary, sizeof(winSummary), true);
+    } else {
+        char w0[20], w1[20];
+        formatPortWin(port.windows[0], w0, sizeof(w0), true);
+        formatPortWin(port.windows[1], w1, sizeof(w1), true);
+        snprintf(winSummary, sizeof(winSummary), "%s · %s", w0, w1);
+    }
+    snprintf(portLine, sizeof(portLine), "Port du Pouliguen : %s", winSummary);
+    drawTextFR(c, x + 12, y + 42, &InterRegular11px, G_BLACK, portLine);
+
+    c.drawFastHLine(x + 12, y + 50, w - 24, G_LIGHT_GRAY);
+
+    // Row 2 & 3: Single best >=3h boat tour of next 7 days + contextual explanation
+    const BoatTourSlot& bt = port.bestTour3h;
+    if (!bt.valid) {
+        drawTextFR(c, x + 12, y + 72, &InterRegular13px, G_DARK_GRAY,
+                   "Pas de fenêtre >= 3h de jour (7 jours)");
+        return;
+    }
+
+    char dayStr[16], sStr[8], eStr[8], tourMain[48], durBuf[16];
+    formatSlotDayLabel(bt.dayIdx, bt.weekday, bt.day, dayStr, sizeof(dayStr));
+    formatFrenchHour(bt.startHour, sStr, sizeof(sStr));
+    formatFrenchHour(bt.endHour, eStr, sizeof(eStr));
+    snprintf(tourMain, sizeof(tourMain), "%s · %s - %s", dayStr, sStr, eStr);
+
+    const int durMin = max(180, static_cast<int>(roundf((bt.endHour - bt.startHour) * 60.0f)));
+    snprintf(durBuf, sizeof(durBuf), "%dh%02d", durMin / 60, durMin % 60);
+
+    ui::drawStarIcon(c, x + 17, y + 66, 4, G_BLACK);
+    drawTextFR(c, x + 26, y + 71, &InterBold14px, G_BLACK, tourMain);
+    drawRightTextFR(c, x + w - 12, y + 71, &InterRegular11px, G_DARK_GRAY, durBuf);
+
+    char wxDesc[40], whyBuf[72];
+    formatContextWeatherDesc(bt.maxWmo, weatherFresh, bt.avgWindKmh, wxDesc, sizeof(wxDesc));
+    if (wxDesc[0] != '\0') {
+        snprintf(whyBuf, sizeof(whyBuf), "Meilleure fenêtre de jour · %s", wxDesc);
+    } else {
+        snprintf(whyBuf, sizeof(whyBuf), "Plus grande fenêtre de jour sur 7 jours");
+    }
+    drawTextFR(c, x + 12, y + 90, &InterRegular11px, G_DARK_GRAY, whyBuf);
+}
+
+void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
     constexpr int16_t X     = 458;
     constexpr int16_t Y     = 50;
     constexpr int16_t W     = 328;
     constexpr int16_t Y_END = 468;
-    constexpr int16_t PORT_MIN_H = 72;
+    constexpr int16_t GAP   = 6;
+    constexpr int16_t HOBIE_H = 82;
+    constexpr int16_t BOAT_H  = 102;
+    constexpr int16_t COQUES_H = (Y_END - Y) - HOBIE_H - BOAT_H - 2 * GAP; // 222 px
 
-    // 1. Determine active alert (rain / ARS / wind / swell)
+    // 1. Top Card: PÊCHE AUX COQUES (matching light-gray header bar!)
+    drawThickRoundRect(c, X, Y, W, COQUES_H, 9, G_BLACK, 2);
+    c.fillRoundRect(X + 2, Y + 2, W - 4, 22, 7, G_LIGHT_GRAY);
+    drawTextFR(c, X + 10, Y + 17, &InterBold12px, G_BLACK, "PÊCHE AUX COQUES");
+
     const bool arsClosed  = (st.weather.arsLevel == 3);
     const bool arsWarn    = (st.weather.arsLevel == 2);
     const bool arsToleree = (st.weather.arsLevel == 1);
@@ -669,191 +700,116 @@ void drawCoquesAndPortColumn(Gray4Canvas& c, const DashboardState& st, bool weat
                             (st.weather.waveHeightM >= COQUES_WAVE_ALERT_M);
     const bool hasAlert   = arsClosed || arsWarn || arsToleree || rainAlert || windAlert || waveAlert;
 
-    int16_t boxH = 0;
-    const char* alertTitle = "";
-    char advice[56]  = {};
-    char detail[140] = {};
-    char line1[96]   = {};
-    char line2[96]   = {};
-    int detailLines  = 0;
-    bool isLightCard = false;
-    uint8_t boxCol   = G_DARK_GRAY;
-
+    int16_t curY = Y + 29;
     if (hasAlert) {
+        char line1[64] = {};
+        char line2[72] = {};
+        bool isLightCard = false;
+        uint8_t boxCol   = G_DARK_GRAY;
+
         if (arsClosed) {
-            boxCol     = G_BLACK;
-            alertTitle = "PÊCHE INTERDITE";
-            snprintf(detail, sizeof(detail), "%s",
-                     (st.weather.arsDetail[0] != '\0')
-                         ? st.weather.arsDetail
-                         : "Arrêté préfectoral / sanitaire (ARS)");
+            boxCol = G_BLACK;
+            snprintf(line1, sizeof(line1), "PÊCHE INTERDITE");
+            snprintf(line2, sizeof(line2), "%s",
+                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
+                                                       : "Arrêté préfectoral / sanitaire (ARS)");
         } else if (rainAlert) {
-            alertTitle = "PÊCHE DÉCONSEILLÉE";
-            snprintf(advice, sizeof(advice), "Attendre 48h après les fortes pluies");
-            detail[0] = '\0';
+            snprintf(line1, sizeof(line1), "PÊCHE DÉCONSEILLÉE");
+            snprintf(line2, sizeof(line2), "Attendre 48h après les fortes pluies");
         } else if (arsWarn) {
-            alertTitle = "PÊCHE DÉCONSEILLÉE";
-            snprintf(advice, sizeof(advice), "%s",
-                     (st.weather.arsAdvice[0] != '\0')
-                         ? st.weather.arsAdvice
-                         : "Cuisson indispensable");
-            snprintf(detail, sizeof(detail), "%s",
-                     (st.weather.arsDetail[0] != '\0')
-                         ? st.weather.arsDetail
-                         : "Qualité sanitaire médiocre (ARS)");
+            snprintf(line1, sizeof(line1), "PÊCHE DÉCONSEILLÉE · %s",
+                     (st.weather.arsAdvice[0] != '\0') ? st.weather.arsAdvice
+                                                       : "Cuisson indispensable");
+            snprintf(line2, sizeof(line2), "%s",
+                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
+                                                       : "Qualité sanitaire médiocre (ARS)");
         } else if (arsToleree) {
             isLightCard = true;
             boxCol      = G_LIGHT_GRAY;
-            alertTitle  = "PÊCHE TOLÉRÉE";
-            snprintf(advice, sizeof(advice), "%s",
-                     (st.weather.arsAdvice[0] != '\0')
-                         ? st.weather.arsAdvice
-                         : "Cuisson recommandée");
-            snprintf(detail, sizeof(detail), "%s",
-                     (st.weather.arsDetail[0] != '\0')
-                         ? st.weather.arsDetail
-                         : "Qualité sanitaire moyenne (ARS)");
+            snprintf(line1, sizeof(line1), "PÊCHE TOLÉRÉE · %s",
+                     (st.weather.arsAdvice[0] != '\0') ? st.weather.arsAdvice
+                                                       : "Cuisson recommandée");
+            snprintf(line2, sizeof(line2), "%s",
+                     (st.weather.arsDetail[0] != '\0') ? st.weather.arsDetail
+                                                       : "Qualité sanitaire moyenne (ARS)");
         } else if (windAlert) {
-            alertTitle = "PRUDENCE : VENT FORT";
-            snprintf(detail, sizeof(detail), "Rafales à %.0f km/h sur l'estran",
+            snprintf(line1, sizeof(line1), "PRUDENCE : VENT FORT");
+            snprintf(line2, sizeof(line2), "Rafales à %.0f km/h sur l'estran",
                      st.weather.windGustKmh);
         } else if (waveAlert) {
-            alertTitle = "PRUDENCE : FORTE HOULE";
-            snprintf(detail, sizeof(detail), "Houle de %.1f m au bord de l'eau",
+            snprintf(line1, sizeof(line1), "PRUDENCE : FORTE HOULE");
+            snprintf(line2, sizeof(line2), "Houle de %.1f m au bord de l'eau",
                      st.weather.waveHeightM);
         }
 
-        detailLines = (detail[0] != '\0')
-                          ? wrapTwoLines(&InterRegular11px, W - 32, detail,
-                                         line1, sizeof(line1), line2, sizeof(line2))
-                          : 0;
-        const bool hasAdvice = (advice[0] != '\0');
-        boxH = (hasAdvice ? 42 : 26) + detailLines * 14 + (detailLines > 0 ? 4 : 2);
-    }
-
-    // 2. Plan Coques height dynamically so Port du Pouliguen fits comfortably below
-    const CoquesPlan& plan = st.tides.coques;
-    const int16_t bodyStartY = Y + 36 + (hasAlert ? (boxH + 7) : 0);
-    const int16_t maxCoquesEnd = Y_END - (st.tides.portPouliguen.valid ? (PORT_MIN_H + 8) : 0);
-    const int16_t availSlotsH = max<int16_t>(60, maxCoquesEnd - bodyStartY - 8);
-
-    int slotCountToDraw = 0;
-    int16_t bestH = 74;
-    int16_t otherH = 66;
-    int16_t slotGap = 6;
-    int16_t slotsTotalH = 0;
-
-    if (plan.count == 0) {
-        slotsTotalH = 76;
-    } else {
-        // Prefer roomier cards when <=2 slots; tighten if 3 slots so Port section still breathes
-        const bool roomy = (plan.count <= 2 && availSlotsH >= 152);
-        bestH  = roomy ? 74 : 64;
-        otherH = roomy ? 66 : 58;
-        slotGap = roomy ? 7 : 5;
-
-        int16_t usedH = 0;
-        for (int i = 0; i < plan.count; ++i) {
-            const int16_t ch = plan.slots[i].isBest ? bestH : otherH;
-            const int16_t need = (i > 0 ? slotGap : 0) + ch;
-            if ((usedH + need) <= availSlotsH) {
-                usedH += need;
-                ++slotCountToDraw;
-            } else {
-                break;
-            }
-        }
-        slotsTotalH = usedH;
-    }
-
-    const int16_t coquesH = (bodyStartY - Y) + slotsTotalH + 8;
-
-    // 3. Draw Top Coques Card
-    drawThickRoundRect(c, X, Y, W, coquesH, 10, G_BLACK, 2);
-    c.fillRoundRect(X + 2, Y + 2, W - 4, 28, 8, G_BLACK);
-    const char* coquesHdr = "Meilleur départ pour la pêche aux coques";
-    const Gray2Font* hdrFont = (measureTextFR(&InterBold12px, coquesHdr) <= (W - 12))
-                                   ? &InterBold12px
-                                   : &InterRegular11px;
-    drawCenteredTextFR(c, X + W / 2, Y + 20, hdrFont, G_WHITE, coquesHdr);
-
-    int16_t curY = Y + 36;
-    if (hasAlert) {
-        c.fillRoundRect(X + 10, curY, W - 20, boxH, 7, boxCol);
+        constexpr int16_t boxH = 38;
+        c.fillRoundRect(X + 10, curY, W - 20, boxH, 6, boxCol);
         if (isLightCard) {
-            c.drawRoundRect(X + 10, curY, W - 20, boxH, 7, G_BLACK);
+            c.drawRoundRect(X + 10, curY, W - 20, boxH, 6, G_BLACK);
         }
-        const uint8_t titleCol  = isLightCard ? G_BLACK : G_WHITE;
-        const uint8_t adviceCol = isLightCard ? G_BLACK : G_WHITE;
-        const uint8_t detCol    = isLightCard ? G_DARK_GRAY : G_LIGHT_GRAY;
-
-        drawCenteredTextFR(c, X + W / 2, curY + 17, &InterBold14px, titleCol, alertTitle);
-        int16_t detY = curY + 34;
-        if (advice[0] != '\0') {
-            drawCenteredTextFR(c, X + W / 2, curY + 33, &InterBold12px, adviceCol, advice);
-            detY = curY + 48;
-        }
-        if (detailLines >= 1) {
-            drawCenteredTextFR(c, X + W / 2, detY, &InterRegular11px, detCol, line1);
-        }
-        if (detailLines >= 2) {
-            drawCenteredTextFR(c, X + W / 2, detY + 14, &InterRegular11px, detCol, line2);
-        }
-        curY += boxH + 7;
+        const uint8_t tCol = isLightCard ? G_BLACK : G_WHITE;
+        const uint8_t dCol = isLightCard ? G_DARK_GRAY : G_LIGHT_GRAY;
+        drawCenteredTextFR(c, X + W / 2, curY + 15, &InterBold12px, tCol, line1);
+        drawCenteredTextFR(c, X + W / 2, curY + 31, &InterRegular11px, dCol, line2);
+        curY += boxH + 5;
     }
 
+    const CoquesPlan& plan = st.tides.coques;
     if (plan.count == 0) {
-        drawCenteredTextFR(c, X + W / 2, curY + 28, &InterBold14px, G_BLACK,
+        drawCenteredTextFR(c, X + W / 2, curY + 46, &InterBold14px, G_BLACK,
                            "Aucun créneau optimal");
-        drawCenteredTextFR(c, X + W / 2, curY + 49, &InterRegular13px, G_DARK_GRAY,
+        drawCenteredTextFR(c, X + W / 2, curY + 67, &InterRegular13px, G_DARK_GRAY,
                            "Les coques font la grasse mat'");
     } else {
-        uint32_t usedQuipMask = 0;
-        for (int i = 0; i < slotCountToDraw; ++i) {
-            const CoquesSlot& sl = plan.slots[i];
-            const int16_t cardH  = sl.isBest ? bestH : otherH;
-            const bool isCompactCard = (cardH <= 64);
+        const int16_t availH = (Y + COQUES_H - 6) - curY;
+        const int16_t gap    = 5;
+        int count = 0;
+        if (plan.count >= 3 && availH >= (3 * 57 + 2 * gap)) {
+            count = 3;
+        } else {
+            count = min<int>(plan.count, 2);
+        }
+        const int16_t cardH = (count > 0) ? min<int16_t>(70, (availH - (count - 1) * gap) / count) : 64;
 
-            char depStr[8], bmStr[8], leftTxt[36], rightTxt[24], bmTxt[44];
+        uint32_t usedQuipMask = 0;
+        for (int i = 0; i < count; ++i) {
+            const CoquesSlot& sl = plan.slots[i];
+
+            char dayTxt[20], depStr[8], rightTxt[24], bmStr[8], bmCoeffTxt[48];
+            formatSlotDayLabel(sl.dayIdx, sl.weekday, sl.day, dayTxt, sizeof(dayTxt));
             formatFrenchHour(sl.depHour, depStr, sizeof(depStr));
             formatFrenchHour(sl.bmHour, bmStr, sizeof(bmStr));
-
-            if (sl.dayIdx == 0) {
-                snprintf(leftTxt, sizeof(leftTxt), "Auj. · Coeff. %u", sl.coeff);
-            } else if (sl.dayIdx == 1) {
-                snprintf(leftTxt, sizeof(leftTxt), "Dem. · Coeff. %u", sl.coeff);
-            } else {
-                snprintf(leftTxt, sizeof(leftTxt), "%s %d · Coeff. %u",
-                         kWeekdaysShort[sl.weekday % 7], sl.day, sl.coeff);
-            }
-            snprintf(rightTxt, sizeof(rightTxt), "Dép. %s", depStr);
-            snprintf(bmTxt, sizeof(bmTxt), "Basse mer %s (%.1fm)", bmStr, sl.bmHeightM);
+            snprintf(rightTxt, sizeof(rightTxt), "Départ %s", depStr);
+            snprintf(bmCoeffTxt, sizeof(bmCoeffTxt), "Basse mer %s (%.1fm) · Coeff. %u",
+                     bmStr, sl.bmHeightM, sl.coeff);
             const char* quip = pickCoquesQuip(sl, usedQuipMask, weatherFresh);
 
-            c.fillRoundRect(X + 10, curY, W - 20, cardH, 7, G_WHITE);
-            if (sl.isBest) {
-                drawThickRoundRect(c, X + 10, curY, W - 20, cardH, 7, G_BLACK, 2);
-                ui::drawStarIcon(c, X + 26, curY + (isCompactCard ? 16 : 18), 6, G_BLACK);
-                drawTextFR(c, X + 38, curY + (isCompactCard ? 21 : 23), &InterRegular14px, G_BLACK, leftTxt);
-                drawRightTextFR(c, X + W - 18, curY + (isCompactCard ? 21 : 23), &InterRegular14px, G_BLACK, rightTxt);
-                drawTextFR(c, X + 20, curY + (isCompactCard ? 39 : 43), &InterRegular11px, G_DARK_GRAY, bmTxt);
-                drawTextFR(c, X + 20, curY + (isCompactCard ? 56 : 62), &InterRegular11px, G_BLACK, quip);
-            } else {
-                c.drawRoundRect(X + 10, curY, W - 20, cardH, 7, G_DARK_GRAY);
-                drawTextFR(c, X + 20, curY + (isCompactCard ? 19 : 21), &InterBold14px, G_BLACK, leftTxt);
-                drawRightTextFR(c, X + W - 18, curY + (isCompactCard ? 19 : 21), &InterBold14px, G_BLACK, rightTxt);
-                drawTextFR(c, X + 20, curY + (isCompactCard ? 36 : 40), &InterRegular11px, G_DARK_GRAY, bmTxt);
-                drawTextFR(c, X + 20, curY + (isCompactCard ? 51 : 57), &InterRegular11px, G_BLACK, quip);
-            }
+            // Uniform 1px border (NO bold highlight around #1!) and regular non-bold weight on #1
+            c.fillRoundRect(X + 10, curY, W - 20, cardH, 6, G_WHITE);
+            c.drawRoundRect(X + 10, curY, W - 20, cardH, 6, G_DARK_GRAY);
 
-            curY += cardH + slotGap;
+            // 3-star rating (1..3 solid black + remaining black outline)
+            ui::drawStarRating(c, X + 18, curY + 16, 5, sl.stars, 3, G_BLACK);
+
+            const Gray2Font* topFont = sl.isBest ? &InterRegular14px : &InterBold14px;
+            drawTextFR(c, X + 58, curY + 21, topFont, G_BLACK, dayTxt);
+            drawRightTextFR(c, X + W - 18, curY + 21, topFont, G_BLACK, rightTxt);
+
+            drawTextFR(c, X + 18, curY + 39, &InterRegular11px, G_DARK_GRAY, bmCoeffTxt);
+            drawTextFR(c, X + 18, curY + min<int16_t>(55, cardH - 6),
+                       &InterRegular11px, G_BLACK, quip);
+
+            curY += cardH + gap;
         }
     }
 
-    // 4. Adaptive Bottom-Right Section: Port du Pouliguen Boat Entry / Exit
-    const int16_t portY = Y + coquesH + 8;
-    const int16_t portH = Y_END - portY;
-    drawPortPouliguenCard(c, X, portY, W, portH, st.tides.portPouliguen);
+    // 2. Middle Card: SORTIE EN HOBIE CAT
+    const int16_t hobieY = Y + COQUES_H + GAP;
+    drawHobieCatCard(c, X, hobieY, W, HOBIE_H, st.tides.hobieCat, weatherFresh);
+
+    // 3. Bottom Card: SORTIE EN BATEAU (Port du Pouliguen windows + single >=3h best tour)
+    const int16_t boatY = hobieY + HOBIE_H + GAP;
+    drawSortieBateauCard(c, X, boatY, W, Y_END - boatY, st.tides.portPouliguen, weatherFresh);
 }
 
 void renderViewDashboardMain(EpdGray4& epd, const DashboardState& st) {
@@ -864,7 +820,7 @@ void renderViewDashboardMain(EpdGray4& epd, const DashboardState& st) {
     drawHeaderBar(c, st);
     drawTodayCurveAndHourlyBar(c, st, weatherFresh);
     drawWeatherAndSeaCard(c, st, weatherFresh);
-    drawCoquesAndPortColumn(c, st, weatherFresh);
+    drawCoquesAndSailingColumn(c, st, weatherFresh);
 }
 
 void renderViewMultidayTides(EpdGray4& epd, const DashboardState& st) {

@@ -27,7 +27,10 @@ void drawWifiIcon(Gray4Canvas& c, int16_t cx, int16_t bottomY, bool connected,
 // Horizontal breeze lines wind icon
 void drawWindIcon(Gray4Canvas& c, int16_t x, int16_t y, int16_t size, uint8_t color = G_BLACK);
 
-// Crisp filled 5-pointed star
+// Crisp filled 5-pointed star & hollow black-rim 5-pointed star
 void drawStarIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_t color = G_BLACK);
+void drawStarOutlineIcon(Gray4Canvas& c, int16_t cx, int16_t cy, int16_t rOuter, uint8_t color = G_BLACK);
+void drawStarRating(Gray4Canvas& c, int16_t startX, int16_t cy, int16_t rOuter,
+                    uint8_t filledCount, uint8_t totalCount = 3, uint8_t color = G_BLACK);
 
 } // namespace ui

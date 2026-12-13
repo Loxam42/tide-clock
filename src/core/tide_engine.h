@@ -35,12 +35,13 @@ struct CoquesSlot {
     uint8_t day;
     uint8_t weekday;
     uint8_t coeff;
-    float   depHour;           // BM - 30 min
+    float   depHour;           // Basse mer - 30 min
     float   bmHour;
     float   bmHeightM;
     bool    isBest;
     bool    lightRainFallback; // True if selected only as last-resort drizzle backup
     uint8_t weatherWmo;        // Peak forecast WMO code during outing (0 if unknown / J+7+)
+    uint8_t stars;             // 1..3 stars rating condition quality
 };
 
 struct CoquesPlan {
@@ -58,7 +59,24 @@ struct BoatTourSlot {
     uint8_t day;
     uint8_t weekday;
     float   startHour;
-    float   endHour;   // startHour + 3.0f
+    float   endHour;   // >= startHour + 3.0f, up to tide close - 30min buffer (no buffer if <= 3h)
+    uint8_t avgWindKmh;
+    uint8_t maxWmo;
+    bool    dryWeather;
+    bool    valid;
+};
+
+struct HobieCatSlot {
+    uint8_t dayIdx;
+    uint8_t month;
+    uint8_t day;
+    uint8_t weekday;
+    float   startHour;
+    float   endHour;     // startHour + 2.0f around high tide, out of 12h-14h
+    float   pmHour;      // Associated Pleine Mer hour
+    float   minHeightM;  // Min tide height at start/end (beach launch/return)
+    uint8_t avgWindKmh;
+    uint8_t maxWmo;
     bool    dryWeather;
     bool    valid;
 };
@@ -77,7 +95,7 @@ struct PortAccessInfo {
     float            waterAboveSillM;   // max(0, currentHeightM - 1.60m)
     float            nextEventHour;     // Close hour if openNow, else next open hour
     bool             nextEventTomorrow; // True if nextEventHour falls tomorrow
-    BoatTourSlot     bestTour3h;        // Best 3h daylight outing in next 7 days
+    BoatTourSlot     bestTour3h;        // Best >=3h daylight outing in next 7 days
     bool             valid;
 };
 
@@ -92,6 +110,7 @@ struct TideSnapshot {
     float              minHeightM; // Across Today for clean curve scaling
     float              maxHeightM;
     CoquesPlan         coques;
+    HobieCatSlot       hobieCat;
     PortAccessInfo     portPouliguen;
     bool               valid;
 };

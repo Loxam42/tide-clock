@@ -32,8 +32,9 @@ struct WeatherCache {
     uint8_t      hourlyWmo[24];
     bool         hourlyValid;
 
-    // 7-day hourly weather codes (Today..J+6) for rain-free Coques filtering
+    // 7-day hourly weather codes & wind speeds (Today..J+6)
     uint8_t      hourlyWmo7d[7][24];
+    uint8_t      hourlyWind7d[7][24];
     bool         hourly7dValid;
 
     // 48h heavy-rain runoff check (past 2 days precipitation sum)
