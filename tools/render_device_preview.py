@@ -669,18 +669,20 @@ def render_card1(fonts, online):
     c.fill_screen(G_WHITE)
     draw_header_bar(c, fonts, online, coeff=64)
 
-    # Sinusoid right below #H2 header (NO "Marée montante / descendante")
+    # Sinusoid right below #H2 header (NO "Marée montante / descendante", NO hourly weather bar)
     GX, GW = 40, 404
     plot_top = 48
-    plot_bot = 226 if online else 276
+    plot_bot = 262
     plot_h = plot_bot - plot_top
     min_m, max_m = 1.5, 5.0
     span_m = max_m - min_m
 
+    top_pad, bot_pad = 28, 30
+
     def h2y(hm):
         norm = (hm - min_m) / span_m
-        py = plot_bot - 16 - int(norm * (plot_h - 34))
-        return max(plot_top + 16, min(plot_bot - 14, py))
+        py = (plot_bot - bot_pad) - int(norm * (plot_h - top_pad - bot_pad))
+        return max(plot_top + top_pad, min(plot_bot - bot_pad, py))
 
     def hr2x(hr):
         return GX + int((hr / 24.0) * GW + 0.5)
@@ -737,63 +739,55 @@ def render_card1(fonts, online):
         ex, ey = hr2x(eh), h2y(em)
         c.fill_circle(ex, ey, 3, G_BLACK)
         lbl = f"{tstr} · {em:.1f}m"
-        lw = measure_text_fr(fonts["InterBold14px"], lbl)
+        lw = measure_text_fr(fonts["InterBold16px"], lbl)
         cx = max(GX + lw // 2 + 5, min(GX + GW - lw // 2 - 5, ex))
-        ty = max(plot_top + 14, ey - 8) if is_hi else min(plot_bot - 5, ey + 16)
+        ty = max(plot_top + 17, ey - 10) if is_hi else min(plot_bot - 7, ey + 22)
         pill_x = max(GX + 1, cx - lw // 2 - 4)
-        pill_y = ty - 13
+        pill_y = ty - 15
         pill_w = min(lw + 8, (GX + GW - 1) - pill_x)
-        pill_h = 18
+        pill_h = 20
         c.fill_round_rect(pill_x, pill_y, pill_w, pill_h, 4, G_WHITE)
-        draw_centered_text_fr(c, cx, ty, fonts["InterBold14px"], G_BLACK, lbl)
+        draw_centered_text_fr(c, cx, ty, fonts["InterBold16px"], G_BLACK, lbl)
 
     for hr in range(0, 25, 3):
         tx = hr2x(float(hr))
         c.draw_fast_vline(tx, plot_bot, 4, G_DARK_GRAY)
         hlbl = f"{hr % 24:02d}h"
         if hr == 0:
-            draw_text_fr(c, tx, plot_bot + 18, fonts["InterRegular14px"], G_DARK_GRAY, hlbl)
+            draw_text_fr(c, tx, plot_bot + 17, fonts["InterRegular14px"], G_DARK_GRAY, hlbl)
         elif hr == 24:
-            draw_right_text_fr(c, tx, plot_bot + 18, fonts["InterRegular14px"], G_DARK_GRAY, "00h")
+            draw_right_text_fr(c, tx, plot_bot + 17, fonts["InterRegular14px"], G_DARK_GRAY, "00h")
         else:
-            draw_centered_text_fr(c, tx, plot_bot + 18, fonts["InterRegular14px"], G_DARK_GRAY, hlbl)
+            draw_centered_text_fr(c, tx, plot_bot + 17, fonts["InterRegular14px"], G_DARK_GRAY, hlbl)
 
-    if online:
-        wy = plot_bot + 24
-        c.fill_round_rect(GX, wy, GW, 48, 6, G_LIGHT_GRAY)
-        hourly = [(3, 3, 12), (6, 3, 12), (9, 3, 13), (12, 3, 14), (15, 3, 13), (18, 53, 12), (21, 53, 12)]
-        for hr, wmo, temp in hourly:
-            cx = hr2x(float(hr))
-            draw_weather_icon(c, cx, wy + 16, 22, wmo)
-            draw_centered_text_fr(c, cx, wy + 42, fonts["InterBold16px"], G_BLACK, f"{temp}°")
-
-    # Bottom-left card (taller senior large print: y=304..474, h=170)
-    X, Y, W, H = 14, 304, 432, 170
+    # Bottom-left card (enlarged senior readability: y=290..474, h=184)
+    X, Y, W, H = 14, 290, 432, 184
     draw_thick_round_rect(c, X, Y, W, H, 8, G_BLACK, 2)
     c.fill_round_rect(X + 2, Y + 2, W - 4, 28, 6, G_LIGHT_GRAY)
     if online:
         draw_text_fr(c, X + 12, Y + 21, fonts["InterBold16px"], G_BLACK, "MÉTÉO & MER")
-        draw_weather_icon(c, X + 36, Y + 64, 38, 53)
-        draw_text_fr(c, X + 66, Y + 76, fonts["InterBold28px"], G_BLACK, "12°C")
-        draw_text_fr(c, X + 14, Y + 101, fonts["InterBold16px"], G_BLACK, "Bruine")
-        draw_wind_icon(c, X + 14, Y + 111, 15, G_BLACK)
+        draw_weather_icon(c, X + 40, Y + 68, 44, 53)
+        draw_text_fr(c, X + 74, Y + 80, fonts["InterBold28px"], G_BLACK, "12°C")
+        draw_text_fr(c, X + 14, Y + 109, fonts["InterBold18px"], G_BLACK, "Bruine")
+        draw_wind_icon(c, X + 14, Y + 120, 15, G_BLACK)
         wind_buf = "18 km/h (rafales 25 km/h)"
         wf = fonts["InterRegular14px"] if measure_text_fr(fonts["InterRegular14px"], wind_buf) <= 186 else (fonts["InterRegular13px"] if measure_text_fr(fonts["InterRegular13px"], wind_buf) <= 186 else fonts["InterRegular11px"])
-        draw_text_fr(c, X + 34, Y + 122, wf, G_DARK_GRAY, wind_buf)
-        c.fill_round_rect(X + 12, Y + 132, 208, 28, 5, G_DARK_GRAY)
+        draw_text_fr(c, X + 34, Y + 131, wf, G_DARK_GRAY, wind_buf)
+        c.fill_round_rect(X + 12, Y + 142, 208, 32, 5, G_DARK_GRAY)
         m_buf = "Mer 12°C · Houle 0.8m"
         mf = fonts["InterBold16px"] if measure_text_fr(fonts["InterBold16px"], m_buf) <= 198 else fonts["InterBold14px"]
-        draw_centered_text_fr(c, X + 116, Y + 152, mf, G_WHITE, m_buf)
+        draw_centered_text_fr(c, X + 116, Y + 164, mf, G_WHITE, m_buf)
 
         FX, colW = X + 226, 68
         f3 = [("Lun. 14", 3, 14, 9), ("Mar. 15", 51, 12, 10), ("Mer. 16", 1, 11, 8)]
         for idx, (dlbl, wmo, hi, lo) in enumerate(f3):
             cx = FX + idx * colW + colW // 2
             c.draw_fast_vline(FX + idx * colW, Y + 36, H - 44, G_LIGHT_GRAY)
-            draw_centered_text_fr(c, cx, Y + 52, fonts["InterBold14px"], G_BLACK, dlbl)
-            draw_weather_icon(c, cx, Y + 84, 26, wmo)
-            draw_centered_text_fr(c, cx, Y + 124, fonts["InterBold18px"], G_BLACK, f"{hi}°C")
-            draw_centered_text_fr(c, cx, Y + 149, fonts["InterRegular16px"], G_DARK_GRAY, f"{lo}°C")
+            df = fonts["InterBold16px"] if measure_text_fr(fonts["InterBold16px"], dlbl) <= (colW - 4) else fonts["InterBold14px"]
+            draw_centered_text_fr(c, cx, Y + 56, df, G_BLACK, dlbl)
+            draw_weather_icon(c, cx, Y + 92, 32, wmo)
+            draw_centered_text_fr(c, cx, Y + 138, fonts["InterBold18px"], G_BLACK, f"{hi}°C")
+            draw_centered_text_fr(c, cx, Y + 164, fonts["InterRegular16px"], G_DARK_GRAY, f"{lo}°C")
     else:
         draw_text_fr(c, X + 12, Y + 21, fonts["InterBold16px"], G_BLACK, "COEFFICIENTS À VENIR")
         colW = (W - 24) // 4
@@ -803,12 +797,12 @@ def render_card1(fonts, online):
             cx = colX + colW // 2
             if i > 0:
                 c.draw_fast_vline(colX, Y + 36, H - 44, G_LIGHT_GRAY)
-            draw_centered_text_fr(c, cx, Y + 52, fonts["InterBold16px"], G_DARK_GRAY, dlbl)
-            c.fill_round_rect(cx - 37, Y + 62, 74, 48, 6, G_LIGHT_GRAY)
-            c.draw_round_rect(cx - 37, Y + 62, 74, 48, 6, G_BLACK)
-            draw_centered_text_fr(c, cx, Y + 97, fonts["InterBold28px"], G_BLACK, str(cmax))
-            draw_centered_text_fr(c, cx, Y + 132, fonts["InterRegular14px"], G_DARK_GRAY, "Basse mer")
-            draw_centered_text_fr(c, cx, Y + 154, fonts["InterBold16px"], G_BLACK, bm)
+            draw_centered_text_fr(c, cx, Y + 56, fonts["InterBold16px"], G_DARK_GRAY, dlbl)
+            c.fill_round_rect(cx - 38, Y + 67, 76, 52, 6, G_LIGHT_GRAY)
+            c.draw_round_rect(cx - 38, Y + 67, 76, 52, 6, G_BLACK)
+            draw_centered_text_fr(c, cx, Y + 104, fonts["InterBold28px"], G_BLACK, str(cmax))
+            draw_centered_text_fr(c, cx, Y + 142, fonts["InterRegular16px"], G_DARK_GRAY, "Basse mer")
+            draw_centered_text_fr(c, cx, Y + 167, fonts["InterBold18px"], G_BLACK, bm)
 
     # Right Column: Single best COQUES slot (238px) + BOAT (178px)
     RX, RY, RW, COQUES_H, BOAT_H, GAP = 458, 48, 328, 238, 178, 10
@@ -1046,7 +1040,7 @@ def render_card5(fonts):
     c.fill_screen(G_WHITE)
     draw_header_bar(c, fonts, True)
     draw_text_fr(c, 16, 64, fonts["InterBold16px"], G_BLACK, "SORTIE EN HOBIE CAT")
-    hobie_crit = "Critères : sortie de jour + départ plage (eau > 3.1m), vent 10-28 km/h, houle < 1.4m"
+    hobie_crit = "Critères : sortie de jour, départ plage (eau > 3.1m), vent 10-28 km/h, houle < 1.4m"
     hcf = fonts["InterRegular13px"] if measure_text_fr(fonts["InterRegular13px"], hobie_crit) <= 570 else fonts["InterRegular11px"]
     draw_right_text_fr(c, 784, 64, hcf, G_DARK_GRAY, hobie_crit)
 

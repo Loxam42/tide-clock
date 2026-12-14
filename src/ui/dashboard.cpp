@@ -268,27 +268,27 @@ void drawHeaderBar(Gray4Canvas& c, const DashboardState& st) {
     drawRightTextFR(c, 772, 27, &InterRegular13px, G_BLACK, BRAND_NAME);
 }
 
-void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
+void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st) {
     const TideSnapshot& ts = st.tides;
     if (!ts.valid) return;
-
-    const bool hasHourlyBar = weatherFresh && st.weather.hourlyValid;
 
     // Left column bounds: x=14..446 (w=432), starts cleanly right under #H2 header
     constexpr int16_t GX = 40;
     constexpr int16_t GW = 404;
     constexpr int16_t plotTop = 48;
-    const int16_t plotBot = hasHourlyBar ? 226 : 276;
-    const int16_t plotH   = plotBot - plotTop;
+    constexpr int16_t plotBot = 262;
+    constexpr int16_t plotH   = plotBot - plotTop;
 
     const float minM  = floorf(ts.minHeightM * 2.0f) / 2.0f;
     const float maxM  = ceilf(ts.maxHeightM * 2.0f) / 2.0f;
     const float spanM = fmaxf(1.0f, maxM - minM);
 
+    constexpr int16_t topPad = 28;
+    constexpr int16_t botPad = 30;
     auto heightToY = [&](float hM) -> int16_t {
         const float norm = (hM - minM) / spanM;
-        const int16_t py = plotBot - 16 - static_cast<int16_t>(norm * (plotH - 34));
-        return constrain(py, static_cast<int16_t>(plotTop + 16), static_cast<int16_t>(plotBot - 14));
+        const int16_t py = (plotBot - botPad) - static_cast<int16_t>(norm * (plotH - topPad - botPad));
+        return constrain(py, static_cast<int16_t>(plotTop + topPad), static_cast<int16_t>(plotBot - botPad));
     };
 
     auto hourToX = [&](float hr) -> int16_t {
@@ -384,19 +384,19 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         char tBuf[8], lbl[24];
         formatFrenchHour(ev.localHour, tBuf, sizeof(tBuf));
         snprintf(lbl, sizeof(lbl), "%s · %.1fm", tBuf, ev.heightM);
-        const int16_t lw = measureTextFR(&InterBold14px, lbl);
+        const int16_t lw = measureTextFR(&InterBold16px, lbl);
         const int16_t cx = constrain(ex, static_cast<int16_t>(GX + lw / 2 + 5),
                                      static_cast<int16_t>(GX + GW - lw / 2 - 5));
 
         const int16_t ty = ev.isHigh
-                               ? max<int16_t>(plotTop + 14, ey - 8)
-                               : min<int16_t>(plotBot - 5, ey + 16);
+                               ? max<int16_t>(plotTop + 17, ey - 10)
+                               : min<int16_t>(plotBot - 7, ey + 22);
         const int16_t pillX = max<int16_t>(GX + 1, cx - lw / 2 - 4);
-        const int16_t pillY = ty - 13;
+        const int16_t pillY = ty - 15;
         const int16_t pillW = min<int16_t>(lw + 8, (GX + GW - 1) - pillX);
-        constexpr int16_t pillH = 18;
+        constexpr int16_t pillH = 20;
         c.fillRoundRect(pillX, pillY, pillW, pillH, 4, G_WHITE);
-        drawCenteredTextFR(c, cx, ty, &InterBold14px, G_BLACK, lbl);
+        drawCenteredTextFR(c, cx, ty, &InterBold16px, G_BLACK, lbl);
     }
 
     // Hour ticks along bottom of sinusoid (00h..24h every 3h)
@@ -406,33 +406,20 @@ void drawTodayCurveAndHourlyBar(Gray4Canvas& c, const DashboardState& st, bool w
         char hLbl[6];
         snprintf(hLbl, sizeof(hLbl), "%02dh", hr % 24);
         if (hr == 0) {
-            drawTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, hLbl);
+            drawTextFR(c, tx, plotBot + 17, &InterRegular14px, G_DARK_GRAY, hLbl);
         } else if (hr == 24) {
-            drawRightTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, "00h");
+            drawRightTextFR(c, tx, plotBot + 17, &InterRegular14px, G_DARK_GRAY, "00h");
         } else {
-            drawCenteredTextFR(c, tx, plotBot + 18, &InterRegular14px, G_DARK_GRAY, hLbl);
-        }
-    }
-
-    // Hourly weather bar BELOW the sinusoid (icon + larger temperature with just °)
-    if (hasHourlyBar) {
-        const int16_t wy = plotBot + 24; // y=250..298
-        c.fillRoundRect(GX, wy, GW, 48, 6, G_LIGHT_GRAY);
-        for (int hr = 3; hr <= 21; hr += 3) {
-            const int16_t cx = hourToX(static_cast<float>(hr));
-            ui::drawWeatherIcon(c, cx, wy + 16, 22, st.weather.hourlyWmo[hr]);
-            char tStr[8];
-            snprintf(tStr, sizeof(tStr), "%d°", static_cast<int>(st.weather.hourlyTempC[hr]));
-            drawCenteredTextFR(c, cx, wy + 42, &InterBold16px, G_BLACK, tStr);
+            drawCenteredTextFR(c, tx, plotBot + 17, &InterRegular14px, G_DARK_GRAY, hLbl);
         }
     }
 }
 
 void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weatherFresh) {
     constexpr int16_t X = 14;
-    constexpr int16_t Y = 304;
+    constexpr int16_t Y = 290;
     constexpr int16_t W = 432;
-    constexpr int16_t H = 170;
+    constexpr int16_t H = 184;
 
     drawThickRoundRect(c, X, Y, W, H, 8, G_BLACK, 2);
     c.fillRoundRect(X + 2, Y + 2, W - 4, 28, 6, G_LIGHT_GRAY);
@@ -448,18 +435,18 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             drawRightTextFR(c, X + W - 12, Y + 21, &InterRegular13px, G_DARK_GRAY, ageBuf);
         }
 
-        // Left half: Large Air °C (28px), bold WMO label, wind/rafales, softer Mer + Houle pill
-        ui::drawWeatherIcon(c, X + 36, Y + 64, 38, st.weather.wmoCode);
+        // Left half: Enlarged Air °C (28px), bold WMO label, wind/rafales, softer Mer + Houle pill
+        ui::drawWeatherIcon(c, X + 40, Y + 68, 44, st.weather.wmoCode);
         char airBuf[16];
         snprintf(airBuf, sizeof(airBuf), "%.0f°C", st.weather.tempC);
-        drawTextFR(c, X + 66, Y + 76, &InterBold28px, G_BLACK, airBuf);
+        drawTextFR(c, X + 74, Y + 80, &InterBold28px, G_BLACK, airBuf);
 
         const char* wmoLbl = wmoToFrenchLabel(st.weather.wmoCode);
-        const Gray2Font* wmoFont = (measureTextFR(&InterBold16px, wmoLbl) <= 204)
-                                       ? &InterBold16px : &InterBold14px;
-        drawTextFR(c, X + 14, Y + 101, wmoFont, G_BLACK, wmoLbl);
+        const Gray2Font* wmoFont = (measureTextFR(&InterBold18px, wmoLbl) <= 204)
+                                       ? &InterBold18px : &InterBold16px;
+        drawTextFR(c, X + 14, Y + 109, wmoFont, G_BLACK, wmoLbl);
 
-        ui::drawWindIcon(c, X + 14, Y + 111, 15, G_BLACK);
+        ui::drawWindIcon(c, X + 14, Y + 120, 15, G_BLACK);
         char windBuf[40];
         snprintf(windBuf, sizeof(windBuf), "%.0f km/h (rafales %.0f km/h)",
                  st.weather.windKmh, st.weather.windGustKmh);
@@ -467,9 +454,9 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
                                   ? &InterRegular14px
                                   : ((measureTextFR(&InterRegular13px, windBuf) <= 186)
                                          ? &InterRegular13px : &InterRegular11px);
-        drawTextFR(c, X + 34, Y + 122, wf, G_DARK_GRAY, windBuf);
+        drawTextFR(c, X + 34, Y + 131, wf, G_DARK_GRAY, windBuf);
 
-        c.fillRoundRect(X + 12, Y + 132, 208, 28, 5, G_DARK_GRAY);
+        c.fillRoundRect(X + 12, Y + 142, 208, 32, 5, G_DARK_GRAY);
         char marineBuf[36];
         if (st.weather.marineValid) {
             snprintf(marineBuf, sizeof(marineBuf), "Mer %.0f°C · Houle %.1fm",
@@ -479,9 +466,9 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
         }
         const Gray2Font* mf = (measureTextFR(&InterBold16px, marineBuf) <= 198)
                                   ? &InterBold16px : &InterBold14px;
-        drawCenteredTextFR(c, X + 116, Y + 152, mf, G_WHITE, marineBuf);
+        drawCenteredTextFR(c, X + 116, Y + 164, mf, G_WHITE, marineBuf);
 
-        // Right half: 3-day forecast (larger readable print)
+        // Right half: 3-day forecast (enlarged readable print & icons)
         const int16_t FX   = X + 226;
         const int16_t colW = 68;
         for (int d = 1; d <= 3; ++d) {
@@ -496,15 +483,17 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             } else {
                 snprintf(dayLbl, sizeof(dayLbl), "J+%d", d);
             }
-            drawCenteredTextFR(c, cx, Y + 52, &InterBold14px, G_BLACK, dayLbl);
+            const Gray2Font* df = (measureTextFR(&InterBold16px, dayLbl) <= (colW - 4))
+                                      ? &InterBold16px : &InterBold14px;
+            drawCenteredTextFR(c, cx, Y + 56, df, G_BLACK, dayLbl);
 
-            ui::drawWeatherIcon(c, cx, Y + 84, 26, st.weather.days[d].wmoCode);
+            ui::drawWeatherIcon(c, cx, Y + 92, 32, st.weather.days[d].wmoCode);
 
             char maxStr[12], minStr[12];
             snprintf(maxStr, sizeof(maxStr), "%.0f°C", st.weather.days[d].tempMaxC);
             snprintf(minStr, sizeof(minStr), "%.0f°C", st.weather.days[d].tempMinC);
-            drawCenteredTextFR(c, cx, Y + 124, &InterBold18px, G_BLACK, maxStr);
-            drawCenteredTextFR(c, cx, Y + 149, &InterRegular16px, G_DARK_GRAY, minStr);
+            drawCenteredTextFR(c, cx, Y + 138, &InterBold18px, G_BLACK, maxStr);
+            drawCenteredTextFR(c, cx, Y + 164, &InterRegular16px, G_DARK_GRAY, minStr);
         }
     } else {
         // Graceful offline alternative: large-print 4-day Coefficient numbers WITHOUT "Dem."
@@ -524,13 +513,13 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             char dLbl[16];
             if (i == 0) snprintf(dLbl, sizeof(dLbl), "Auj.");
             else snprintf(dLbl, sizeof(dLbl), "%s %d", kWeekdaysShort[d.weekday % 7], d.day);
-            drawCenteredTextFR(c, cx, Y + 52, &InterBold16px, G_DARK_GRAY, dLbl);
+            drawCenteredTextFR(c, cx, Y + 56, &InterBold16px, G_DARK_GRAY, dLbl);
 
-            c.fillRoundRect(cx - 37, Y + 62, 74, 48, 6, G_LIGHT_GRAY);
-            c.drawRoundRect(cx - 37, Y + 62, 74, 48, 6, G_BLACK);
+            c.fillRoundRect(cx - 38, Y + 67, 76, 52, 6, G_LIGHT_GRAY);
+            c.drawRoundRect(cx - 38, Y + 67, 76, 52, 6, G_BLACK);
             char cStr[8];
             snprintf(cStr, sizeof(cStr), "%u", cMax);
-            drawCenteredTextFR(c, cx, Y + 97, &InterBold28px, G_BLACK, cStr);
+            drawCenteredTextFR(c, cx, Y + 104, &InterBold28px, G_BLACK, cStr);
 
             float bestBmH = -1.0f;
             float minBmM  = 99.0f;
@@ -543,8 +532,8 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
             if (bestBmH >= 0.0f) {
                 char bmStr[8];
                 formatFrenchHour(bestBmH, bmStr, sizeof(bmStr));
-                drawCenteredTextFR(c, cx, Y + 132, &InterRegular14px, G_DARK_GRAY, "Basse mer");
-                drawCenteredTextFR(c, cx, Y + 154, &InterBold16px, G_BLACK, bmStr);
+                drawCenteredTextFR(c, cx, Y + 142, &InterRegular16px, G_DARK_GRAY, "Basse mer");
+                drawCenteredTextFR(c, cx, Y + 167, &InterBold18px, G_BLACK, bmStr);
             }
         }
     }
@@ -913,7 +902,7 @@ void renderViewDashboardMain(EpdGray4& epd, const DashboardState& st) {
 
     const bool weatherFresh = isWeatherFresh(st);
     drawHeaderBar(c, st);
-    drawTodayCurveAndHourlyBar(c, st, weatherFresh);
+    drawTodayCurveAndHourlyBar(c, st);
     drawWeatherAndSeaCard(c, st, weatherFresh);
     drawCoquesAndSailingColumn(c, st, weatherFresh);
 }
@@ -1323,7 +1312,7 @@ void renderViewHobie5d(EpdGray4& epd, const DashboardState& st) {
     const bool weatherFresh = isWeatherFresh(st);
     drawTextFR(c, 16, 64, &InterBold16px, G_BLACK, "SORTIE EN HOBIE CAT");
     const char* hobieCrit =
-        "Critères : sortie de jour + départ plage (eau > 3.1m), vent 10-28 km/h, houle < 1.4m";
+        "Critères : sortie de jour, départ plage (eau > 3.1m), vent 10-28 km/h, houle < 1.4m";
     const Gray2Font* hcf = (measureTextFR(&InterRegular13px, hobieCrit) <= 570)
                                ? &InterRegular13px : &InterRegular11px;
     drawRightTextFR(c, 784, 64, hcf, G_DARK_GRAY, hobieCrit);
