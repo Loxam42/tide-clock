@@ -24,6 +24,8 @@
 // Persistent state across ESP32-S3 deep sleep cycles
 RTC_DATA_ATTR static uint32_t rtcBootCount        = 0;
 RTC_DATA_ATTR static uint32_t rtcRefreshCount     = 0;
+RTC_DATA_ATTR static int16_t  rtcLastCleanYday    = -1;
+RTC_DATA_ATTR static uint8_t  rtcPartialCount     = 0;
 RTC_DATA_ATTR static uint8_t  rtcActiveView       = VIEW_DASHBOARD;
 RTC_DATA_ATTR static bool     rtcSettingsEntered  = false;
 RTC_DATA_ATTR static uint8_t  rtcSettingsCursor   = 0;
@@ -387,9 +389,14 @@ void setup() {
     }
 
     // 5. Handle 6-card multi-button navigation (2 White = cycle/move, Green = enter/validate)
-    bool portalConnected = false;
+    const uint8_t prevView            = rtcActiveView;
+    const bool    prevSettingsEntered = rtcSettingsEntered;
+    const uint8_t prevSettingsCursor  = rtcSettingsCursor;
+    const bool    prevChimeEnabled    = chimeEnabled;
+    bool skipDisplayRefresh  = false;
+    bool portalConnected     = false;
     bool manualSyncRequested = false;
-    char settingsNotice[64] = {};
+    char settingsNotice[64]  = {};
 
     if (!isButtonWake) {
         // Auto-return to Main Dashboard on 30-min timer wakes or cold boot
@@ -422,12 +429,10 @@ void setup() {
                 case 1: // Activer / Désactiver le carillon coques
                     chimeEnabled = !chimeEnabled;
                     saveChimeEnabledToNvs(chimeEnabled);
-                    snprintf(settingsNotice, sizeof(settingsNotice), "%s",
-                             chimeEnabled ? "Carillon coques activé" : "Carillon coques désactivé");
                     break;
                 case 2: // Tester le carillon coques immédiatement
                     playCoquesDepartureChime();
-                    snprintf(settingsNotice, sizeof(settingsNotice), "Carillon coques joué !");
+                    skipDisplayRefresh = true;
                     break;
                 case 3: // Configurer le Wi-Fi (portail captif)
                     if (epdReady) {
@@ -554,12 +559,67 @@ void setup() {
     }
 
     // 8. Render & refresh E-Ink display, then put panel to sleep
-    if (epdReady) {
-        ++rtcRefreshCount;
-        const bool doCleanBw = (rtcRefreshCount == 1) ||
-                               ((rtcRefreshCount % FULL_BW_CLEAR_EVERY_N_WAKES) == 0);
-        renderDashboard(epd, dash);
-        epd.display(doCleanBw);
+    if (epdReady && !skipDisplayRefresh) {
+        const bool useSettingsPartial =
+            isButtonWake &&
+            (prevView == VIEW_SETTINGS) &&
+            (rtcActiveView == VIEW_SETTINGS) &&
+            prevSettingsEntered &&
+            rtcSettingsEntered &&
+            (settingsNotice[0] == '\0') &&
+            (rtcPartialCount < 10) &&
+            ((rtcSettingsCursor != prevSettingsCursor) || (chimeEnabled != prevChimeEnabled));
+
+        bool didPartial = false;
+        if (useSettingsPartial) {
+            constexpr int16_t PX = 352;
+            constexpr int16_t PY = 108;
+            constexpr int16_t PW = 424;
+            constexpr int16_t PH = 358;
+            constexpr size_t kWinBytes = static_cast<size_t>(PW / 8) * PH;
+            uint8_t* oldWinBW = psramFound()
+                                    ? static_cast<uint8_t*>(ps_malloc(kWinBytes))
+                                    : static_cast<uint8_t*>(malloc(kWinBytes));
+            if (!oldWinBW) {
+                oldWinBW = static_cast<uint8_t*>(malloc(kWinBytes));
+            }
+            if (oldWinBW) {
+                static DashboardState prevDash;
+                prevDash = dash;
+                prevDash.activeView        = VIEW_SETTINGS;
+                prevDash.settingsEntered   = true;
+                prevDash.settingsCursor    = prevSettingsCursor;
+                prevDash.chimeEnabled      = prevChimeEnabled;
+                prevDash.settingsNotice[0] = '\0';
+                renderDashboard(epd, prevDash);
+                epd.extractWindowBW(PX, PY, PW, PH, oldWinBW);
+
+                renderDashboard(epd, dash);
+                epd.displayPartialWindow(PX, PY, PW, PH, oldWinBW);
+                free(oldWinBW);
+                ++rtcPartialCount;
+                didPartial = true;
+                Serial.printf("[EPD] Settings partial refresh #%u\n",
+                              static_cast<unsigned>(rtcPartialCount));
+            }
+        }
+
+        if (!didPartial) {
+            ++rtcRefreshCount;
+            rtcPartialCount = 0;
+            struct tm tmDisp = {};
+            localtime_r(&nowUtc, &tmDisp);
+            const bool isNightlyClean = !isButtonWake &&
+                                        (tmDisp.tm_hour == FULL_BW_CLEAR_HOUR) &&
+                                        (rtcLastCleanYday != tmDisp.tm_yday);
+            const bool doCleanBw = (rtcRefreshCount == 1) || isNightlyClean;
+            if (doCleanBw) {
+                rtcLastCleanYday = tmDisp.tm_yday;
+            }
+            renderDashboard(epd, dash);
+            epd.display(doCleanBw);
+        }
+
         epd.sleep();
         maybeDumpScreenshotToSerial(epd, dash);
         otaConfirmRunningFirmware();

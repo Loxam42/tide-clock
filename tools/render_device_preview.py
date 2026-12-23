@@ -409,6 +409,25 @@ def draw_thick_round_rect(c, x, y, w, h, r, color, thickness):
         c.draw_round_rect(x + 1, y + 1, w - 2, h - 2, max(1, r - 1), color)
 
 
+def fill_mist_round_rect(c, x, y, w, h, r):
+    c.fill_round_rect(x, y, w, h, r, G_WHITE)
+    for dy in range(h):
+        inset = 0
+        if dy < r:
+            cy = r - dy
+            while inset < r and (r - inset) * (r - inset) + cy * cy > r * r:
+                inset += 1
+        elif dy >= h - r:
+            cy = dy - (h - 1 - r)
+            while inset < r and (r - inset) * (r - inset) + cy * cy > r * r:
+                inset += 1
+        py = y + dy
+        for dx in range(inset, w - inset):
+            px = x + dx
+            if ((px + py) & 1) == 0:
+                c.draw_pixel(px, py, G_LIGHT_GRAY)
+
+
 def draw_dashed_hline(c, x0, x1, y, color, dash=3, gap=5):
     x = x0
     while x <= x1:
@@ -812,8 +831,8 @@ def render_card1(fonts, online):
 
     cur_y = RY + 36
     box_h = 54
-    c.fill_round_rect(RX + 10, cur_y, RW - 20, box_h, 6, G_LIGHT_GRAY)
-    c.draw_round_rect(RX + 10, cur_y, RW - 20, box_h, 6, G_BLACK)
+    fill_mist_round_rect(c, RX + 10, cur_y, RW - 20, box_h, 6)
+    c.draw_round_rect(RX + 10, cur_y, RW - 20, box_h, 6, G_DARK_GRAY)
     l1 = "PÊCHE TOLÉRÉE"
     l2 = "Cuisson recommandée"
     f1 = fonts["InterBold16px"] if measure_text_fr(fonts["InterBold16px"], l1) <= (RW - 28) else (fonts["InterBold14px"] if measure_text_fr(fonts["InterBold14px"], l1) <= (RW - 28) else fonts["InterBold12px"])
@@ -935,8 +954,8 @@ def render_card3(fonts):
     draw_text_fr(c, 16, 64, fonts["InterBold16px"], G_BLACK, "PÊCHE AUX COQUES")
     draw_right_text_fr(c, 784, 64, fonts["InterRegular14px"], G_DARK_GRAY, "Critères : sortie de jour, à basse mer")
 
-    c.fill_round_rect(16, 72, 768, 56, 6, G_LIGHT_GRAY)
-    c.draw_round_rect(16, 72, 768, 56, 6, G_BLACK)
+    fill_mist_round_rect(c, 16, 72, 768, 56, 6)
+    c.draw_round_rect(16, 72, 768, 56, 6, G_DARK_GRAY)
     l1 = "PÊCHE TOLÉRÉE · Cuisson recommandée · Plage Benoit : qualité moyenne (ARS 27/10)"
     l2 = "Conseils ARS : laver à l'eau de mer, garder au frais (< 10°C) et consommer < 24h"
     af1 = fonts["InterBold16px"] if measure_text_fr(fonts["InterBold16px"], l1) <= 744 else fonts["InterBold14px"]
@@ -1091,7 +1110,18 @@ def render_card5(fonts):
     return c.to_image()
 
 
-def render_card6(fonts, selected_idx=0, chime_enabled=True):
+def read_fw_version(config_path: Path) -> str:
+    try:
+        text = config_path.read_text(encoding="utf-8")
+        m = re.search(r'#define\s+FW_VERSION\s+"([^"]+)"', text)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return "1.1.0"
+
+
+def render_card6(fonts, selected_idx=0, chime_enabled=True, fw_version="1.1.0"):
     c = Gray4Canvas()
     c.fill_screen(G_WHITE)
     draw_header_bar(c, fonts, True)
@@ -1099,7 +1129,7 @@ def render_card6(fonts, selected_idx=0, chime_enabled=True):
     months_fr = ["Jan.", "Fév.", "Mar.", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sep.", "Oct.", "Nov.", "Déc."]
     now_dt = datetime.now()
     build_date_fr = f"{now_dt.day} {months_fr[now_dt.month - 1]} {now_dt.year}"
-    ver_hdr = f"Hubault Technologies · v1.1.0 ({build_date_fr})"
+    ver_hdr = f"Hubault Technologies · v{fw_version} ({build_date_fr})"
     vf = fonts["InterRegular14px"] if measure_text_fr(fonts["InterRegular14px"], ver_hdr) <= 580 else fonts["InterRegular13px"]
     draw_right_text_fr(c, 784, 65, vf, G_DARK_GRAY, ver_hdr)
 
@@ -1179,6 +1209,7 @@ def main():
 
     repo_root = Path(__file__).resolve().parent.parent
     fonts = load_inter_fonts(repo_root / "include" / "fonts" / "inter_fonts.h")
+    fw_version = read_fw_version(repo_root / "include" / "config.h")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1189,7 +1220,7 @@ def main():
         "preview_card3_coques.png": render_card3(fonts),
         "preview_card4_boat.png": render_card4(fonts),
         "preview_card5_hobie.png": render_card5(fonts),
-        "preview_card6_settings.png": render_card6(fonts, selected_idx=0, chime_enabled=True),
+        "preview_card6_settings.png": render_card6(fonts, selected_idx=0, chime_enabled=True, fw_version=fw_version),
     }
     for fname, im in outputs.items():
         dest = out_dir / fname

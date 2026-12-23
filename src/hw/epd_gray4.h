@@ -40,6 +40,15 @@ public:
     // to prevent any long-term micro-ghosting.
     void display(bool clearFirst = false);
 
+    // Pack an 8px-aligned window of the current canvas as 1-bit B/W (MSB-first,
+    // 1 = White for G_LIGHT_GRAY/G_WHITE, 0 = Black for G_BLACK/G_DARK_GRAY).
+    void extractWindowBW(int16_t x, int16_t y, int16_t w, int16_t h,
+                         uint8_t* outBuf) const;
+
+    // Fast 1-bit UC8179 partial window refresh using previous and current canvas pixels.
+    void displayPartialWindow(int16_t x, int16_t y, int16_t w, int16_t h,
+                              const uint8_t* oldWinBW);
+
     // Power off panel and enter UC8179 deep sleep (0x07, 0xA5).
     void sleep();
 
@@ -53,6 +62,7 @@ private:
     void writeData(uint8_t data);
     void writeLUT(uint8_t cmd, const uint8_t* lut, uint16_t len);
     void initBWMode();
+    void initPartialMode();
     void initGrayMode();
     void uploadBWClear(uint8_t fillByte);
     void uploadGray4Frame();

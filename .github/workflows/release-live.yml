@@ -29,9 +29,18 @@ jobs:
           if [ -n "${{ github.event.inputs.version }}" ]; then
             VER="${{ github.event.inputs.version }}"
           else
-            SHORT_SHA="${GITHUB_SHA::7}"
-            DATE_STR=$(date -u +%Y.%m.%d-%H%M)
-            VER="${DATE_STR}-${SHORT_SHA}"
+            VER=$(python3 - <<'EOF'
+          import re
+          text = open("include/config.h", "r", encoding="utf-8").read()
+          m = re.search(r'#define\s+FW_VERSION\s+"([^"]+)"', text)
+          assert m, "FW_VERSION not found in include/config.h"
+          print(m.group(1))
+          EOF
+            )
+            git fetch --tags --quiet || true
+            if git rev-parse -q --verify "refs/tags/v${VER}" >/dev/null 2>&1; then
+              VER="${VER}-${GITHUB_SHA::7}"
+            fi
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"

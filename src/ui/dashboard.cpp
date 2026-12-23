@@ -42,6 +42,32 @@ void drawThickRoundRect(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16_t
     }
 }
 
+void fillMistRoundRect(Gray4Canvas& c, int16_t x, int16_t y,
+                       int16_t w, int16_t h, int16_t r) {
+    c.fillRoundRect(x, y, w, h, r, G_WHITE);
+    for (int16_t dy = 0; dy < h; ++dy) {
+        int16_t inset = 0;
+        if (dy < r) {
+            const int16_t cy = r - dy;
+            while (inset < r && (r - inset) * (r - inset) + cy * cy > r * r) {
+                ++inset;
+            }
+        } else if (dy >= h - r) {
+            const int16_t cy = dy - (h - 1 - r);
+            while (inset < r && (r - inset) * (r - inset) + cy * cy > r * r) {
+                ++inset;
+            }
+        }
+        const int16_t py = y + dy;
+        for (int16_t dx = inset; dx < w - inset; ++dx) {
+            const int16_t px = x + dx;
+            if (((px + py) & 1) == 0) {
+                c.drawPixel(px, py, G_LIGHT_GRAY);
+            }
+        }
+    }
+}
+
 void drawDashedHLine(Gray4Canvas& c, int16_t x0, int16_t x1, int16_t y,
                      uint8_t color, int16_t dash = 3, int16_t gap = 5) {
     for (int16_t x = x0; x <= x1; x += (dash + gap)) {
@@ -427,9 +453,10 @@ void drawWeatherAndSeaCard(Gray4Canvas& c, const DashboardState& st, bool weathe
     if (weatherFresh) {
         drawTextFR(c, X + 12, Y + 21, &InterBold16px, G_BLACK, "MÉTÉO & MER");
 
-        // Age indicator only if older than 2 hours
-        const long ageH = static_cast<long>((st.nowUtc - st.weather.fetchedAtUtc) / 3600);
-        if (ageH >= 2) {
+        // Age indicator only if weather hasn't been checked for more than 12 hours
+        const long ageSec = static_cast<long>(st.nowUtc - st.weather.fetchedAtUtc);
+        if (ageSec > 12L * 3600L) {
+            const long ageH = ageSec / 3600L;
             char ageBuf[24];
             snprintf(ageBuf, sizeof(ageBuf), "il y a %ldh", ageH);
             drawRightTextFR(c, X + W - 12, Y + 21, &InterRegular13px, G_DARK_GRAY, ageBuf);
@@ -823,9 +850,11 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
         }
 
         constexpr int16_t boxH = 54;
-        c.fillRoundRect(X + 10, curY, W - 20, boxH, 6, boxCol);
         if (isLightCard) {
-            c.drawRoundRect(X + 10, curY, W - 20, boxH, 6, G_BLACK);
+            fillMistRoundRect(c, X + 10, curY, W - 20, boxH, 6);
+            c.drawRoundRect(X + 10, curY, W - 20, boxH, 6, G_DARK_GRAY);
+        } else {
+            c.fillRoundRect(X + 10, curY, W - 20, boxH, 6, boxCol);
         }
         const uint8_t tCol = isLightCard ? G_BLACK : G_WHITE;
         const uint8_t dCol = isLightCard ? G_DARK_GRAY : G_LIGHT_GRAY;
@@ -1096,8 +1125,12 @@ void renderViewCoques5d(EpdGray4& epd, const DashboardState& st) {
                          "Conseils ARS : laver à l'eau de mer, garder au frais (< 10°C) et consommer < 24h");
             }
         }
-        c.fillRoundRect(16, 72, 768, 56, 6, bg);
-        if (outline) c.drawRoundRect(16, 72, 768, 56, 6, G_BLACK);
+        if (outline) {
+            fillMistRoundRect(c, 16, 72, 768, 56, 6);
+            c.drawRoundRect(16, 72, 768, 56, 6, G_DARK_GRAY);
+        } else {
+            c.fillRoundRect(16, 72, 768, 56, 6, bg);
+        }
         const Gray2Font* af1 = (measureTextFR(&InterBold16px, alertLine1) <= 744)
                                    ? &InterBold16px : &InterBold14px;
         const Gray2Font* af2 = (measureTextFR(&InterRegular14px, alertLine2) <= 744)
@@ -1557,6 +1590,9 @@ void renderViewSettings(EpdGray4& epd, const DashboardState& st) {
                                        ? (selected ? G_BLACK : G_WHITE)
                                        : (selected ? G_WHITE : G_BLACK);
             c.fillRoundRect(RX + RW - 96, oy + 5, 76, 20, 4, pillBg);
+            if (!st.chimeEnabled && !selected) {
+                c.drawRoundRect(RX + RW - 96, oy + 5, 76, 20, 4, G_BLACK);
+            }
             drawCenteredTextFR(c, RX + RW - 58, oy + 19, &InterBold12px, pillFg, pillTxt);
         }
     }

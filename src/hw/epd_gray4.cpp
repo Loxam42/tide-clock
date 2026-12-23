@@ -210,6 +210,24 @@ void EpdGray4::initBWMode() {
     writeData(EPD_HEIGHT & 0xFF);
 }
 
+void EpdGray4::initPartialMode() {
+    hwReset();
+    writeCommand(0x00); // Panel Setting: internal OTP LUT
+    writeData(0x1F);
+    writeCommand(0x04); // Power ON
+    delay(80);
+    checkBusy();
+    writeCommand(0x61); // Resolution 800x480
+    writeData(EPD_WIDTH >> 8);
+    writeData(EPD_WIDTH & 0xFF);
+    writeData(EPD_HEIGHT >> 8);
+    writeData(EPD_HEIGHT & 0xFF);
+    writeCommand(0xE0); // Cascade setting: active temperature
+    writeData(0x02);
+    writeCommand(0xE5); // Force temperature for fast partial waveform
+    writeData(0x6E);
+}
+
 void EpdGray4::initGrayMode() {
     hwReset();
 
@@ -351,7 +369,113 @@ void EpdGray4::display(bool clearFirst) {
     refreshDisplay();
 }
 
+void EpdGray4::extractWindowBW(int16_t x, int16_t y, int16_t w, int16_t h,
+                               uint8_t* outBuf) const {
+    if (!_canvas.buffer() || !outBuf || w <= 0 || h <= 0) return;
+
+    int16_t x0 = x & ~7;
+    if (x0 < 0) x0 = 0;
+    int16_t xEndExcl = (x + w + 7) & ~7;
+    if (xEndExcl > static_cast<int16_t>(EPD_WIDTH)) xEndExcl = EPD_WIDTH;
+    int16_t y0 = (y < 0) ? 0 : y;
+    int16_t yEndExcl = y + h;
+    if (yEndExcl > static_cast<int16_t>(EPD_HEIGHT)) yEndExcl = EPD_HEIGHT;
+    if (xEndExcl <= x0 || yEndExcl <= y0) return;
+
+    const uint16_t cols8 = static_cast<uint16_t>((xEndExcl - x0) / 8);
+    uint8_t* dst = outBuf;
+    for (int16_t row = y0; row < yEndExcl; ++row) {
+        for (uint16_t col8 = 0; col8 < cols8; ++col8) {
+            uint8_t out = 0;
+            const int16_t baseX = x0 + static_cast<int16_t>(col8 * 8);
+            for (uint8_t bit = 0; bit < 8; ++bit) {
+                if (_canvas.getPixel(baseX + bit, row) >= G_LIGHT_GRAY) {
+                    out |= static_cast<uint8_t>(0x80 >> bit);
+                }
+            }
+            *dst++ = out;
+        }
+    }
+}
+
+void EpdGray4::displayPartialWindow(int16_t x, int16_t y, int16_t w, int16_t h,
+                                    const uint8_t* oldWinBW) {
+    if (!_canvas.buffer() || !oldWinBW || w <= 0 || h <= 0) return;
+
+    int16_t x0 = x & ~7;
+    if (x0 < 0) x0 = 0;
+    int16_t xEndExcl = (x + w + 7) & ~7;
+    if (xEndExcl > static_cast<int16_t>(EPD_WIDTH)) xEndExcl = EPD_WIDTH;
+    int16_t y0 = (y < 0) ? 0 : y;
+    int16_t yEndExcl = y + h;
+    if (yEndExcl > static_cast<int16_t>(EPD_HEIGHT)) yEndExcl = EPD_HEIGHT;
+    if (xEndExcl <= x0 || yEndExcl <= y0) return;
+
+    const uint16_t xEnd = static_cast<uint16_t>(xEndExcl - 1);
+    const uint16_t yEnd = static_cast<uint16_t>(yEndExcl - 1);
+    const uint16_t cols8 = static_cast<uint16_t>((xEndExcl - x0) / 8);
+    const uint16_t rows  = static_cast<uint16_t>(yEndExcl - y0);
+    uint8_t rowOut[EPD_WIDTH / 8];
+
+    initPartialMode();
+
+    writeCommand(0x50); // Border floating, 1 = White / 0 = Black
+    writeData(0xA9);
+    writeData(0x07);
+
+    writeCommand(0x91); // PARTIAL_IN
+    writeCommand(0x90); // PARTIAL_WINDOW (inclusive xEnd, yEnd)
+    writeData(static_cast<uint8_t>(x0 >> 8));
+    writeData(static_cast<uint8_t>(x0 & 0xFF));
+    writeData(static_cast<uint8_t>(xEnd >> 8));
+    writeData(static_cast<uint8_t>(xEnd & 0xFF));
+    writeData(static_cast<uint8_t>(y0 >> 8));
+    writeData(static_cast<uint8_t>(y0 & 0xFF));
+    writeData(static_cast<uint8_t>(yEnd >> 8));
+    writeData(static_cast<uint8_t>(yEnd & 0xFF));
+    writeData(0x01);
+
+    // Old 1-bit pixels -> DTM1 (0x10)
+    writeCommand(0x10);
+    s_hspi.beginTransaction(s_spiSet);
+    digitalWrite(PIN_EPD_CS, LOW);
+    for (uint16_t r = 0; r < rows; ++r) {
+        memcpy(rowOut, oldWinBW + static_cast<size_t>(r) * cols8, cols8);
+        s_hspi.transferBytes(rowOut, nullptr, cols8);
+        if ((r & 31) == 31) esp_task_wdt_reset();
+    }
+    digitalWrite(PIN_EPD_CS, HIGH);
+    s_hspi.endTransaction();
+
+    // New 1-bit pixels -> DTM2 (0x13)
+    writeCommand(0x13);
+    s_hspi.beginTransaction(s_spiSet);
+    digitalWrite(PIN_EPD_CS, LOW);
+    for (uint16_t r = 0; r < rows; ++r) {
+        const int16_t py = y0 + static_cast<int16_t>(r);
+        for (uint16_t col8 = 0; col8 < cols8; ++col8) {
+            uint8_t out = 0;
+            const int16_t baseX = x0 + static_cast<int16_t>(col8 * 8);
+            for (uint8_t bit = 0; bit < 8; ++bit) {
+                if (_canvas.getPixel(baseX + bit, py) >= G_LIGHT_GRAY) {
+                    out |= static_cast<uint8_t>(0x80 >> bit);
+                }
+            }
+            rowOut[col8] = out;
+        }
+        s_hspi.transferBytes(rowOut, nullptr, cols8);
+        if ((r & 31) == 31) esp_task_wdt_reset();
+    }
+    digitalWrite(PIN_EPD_CS, HIGH);
+    s_hspi.endTransaction();
+
+    refreshDisplay();
+    writeCommand(0x92); // PARTIAL_OUT
+}
+
 void EpdGray4::sleep() {
+    writeCommand(0x50); // Border floating before power off
+    writeData(0xF7);
     writeCommand(0x02); // Power OFF
     checkBusy(5000);
     writeCommand(0x07); // Deep Sleep

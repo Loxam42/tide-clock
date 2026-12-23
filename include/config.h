@@ -5,7 +5,7 @@
 // ============================================================================
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 #endif
 
 constexpr const char* BRAND_NAME = "Hubault Technologies";
@@ -42,7 +42,7 @@ constexpr uint32_t WEATHER_MAX_AGE_SEC     = 86400; // Hide forecast if older th
 // Power & panel longevity
 constexpr float    BATTERY_LOW_VOLTAGE          = 3.55f; // ~15% LiPo recharge alert
 constexpr uint32_t WDT_TIMEOUT_SEC              = 35;
-constexpr uint32_t FULL_BW_CLEAR_EVERY_N_WAKES  = 16;    // Clean B/W cycle every ~8h
+constexpr int      FULL_BW_CLEAR_HOUR           = 3;     // Clean B/W anti-ghosting flash once daily at 03:00
 constexpr bool     ENABLE_BUTTON_BEEP           = true;
 
 // Captive portal SSID (open AP when parent presses KEY2)
