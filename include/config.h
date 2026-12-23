@@ -5,7 +5,7 @@
 // ============================================================================
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.2"
 #endif
 
 constexpr const char* BRAND_NAME = "Hubault Technologies";

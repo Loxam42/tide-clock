@@ -849,20 +849,26 @@ def render_card1(fonts, online):
     card_h = (RY + COQUES_H - 10) - cur_y
     c.fill_round_rect(RX + 10, cur_y, RW - 20, card_h, 6, G_WHITE)
     c.draw_round_rect(RX + 10, cur_y, RW - 20, card_h, 6, G_DARK_GRAY)
-    draw_star_rating(c, RX + 18, cur_y + 22, 7, 1, 3, G_BLACK)
-    draw_text_fr(c, RX + 68, cur_y + 30, fonts["InterRegular18px"], G_BLACK, "Mar. 15")
-    draw_right_text_fr(c, RX + RW - 18, cur_y + 30, fonts["InterRegular18px"], G_BLACK, "Départ 14h20")
     bm_txt = "Basse mer 14h48 (1.9m) · Coeff. 53"
     f_bm = fonts["InterRegular16px"] if measure_text_fr(fonts["InterRegular16px"], bm_txt) <= (RW - 36) else fonts["InterRegular14px"]
-    draw_text_fr(c, RX + 18, cur_y + 62, f_bm, G_DARK_GRAY, bm_txt)
     quip = "Morte-eau... faudra chercher un peu !"
     fq = fonts["InterRegular16px"] if measure_text_fr(fonts["InterRegular16px"], quip) <= (RW - 36) else fonts["InterRegular14px"]
     qlines = wrap_two_lines(fq, RW - 36, quip)
+    q_step = 21
+    c_gap = max(32, min(42, (card_h - 60) // 2)) if len(qlines) <= 1 else max(27, min(36, (card_h - 74) // 2))
+    c_content_h = (14 + c_gap * 2 + 2) if len(qlines) <= 1 else (14 + c_gap * 2 + q_step + 2)
+    cy1 = cur_y + (card_h - c_content_h) // 2 + 14
+    cy2 = cy1 + c_gap
+    cy3 = cy2 + c_gap
+    draw_star_rating(c, RX + 18, cy1 - 7, 7, 1, 3, G_BLACK)
+    draw_text_fr(c, RX + 68, cy1, fonts["InterRegular18px"], G_BLACK, "Mar. 15")
+    draw_right_text_fr(c, RX + RW - 18, cy1, fonts["InterRegular18px"], G_BLACK, "Départ 14h20")
+    draw_text_fr(c, RX + 18, cy2, f_bm, G_DARK_GRAY, bm_txt)
     if len(qlines) <= 1:
-        draw_text_fr(c, RX + 18, cur_y + min(98, card_h - 12), fq, G_BLACK, qlines[0])
+        draw_text_fr(c, RX + 18, cy3, fq, G_BLACK, qlines[0])
     else:
-        draw_text_fr(c, RX + 18, cur_y + 88, fq, G_BLACK, qlines[0])
-        draw_text_fr(c, RX + 18, cur_y + min(111, card_h - 10), fq, G_BLACK, qlines[1])
+        draw_text_fr(c, RX + 18, cy3, fq, G_BLACK, qlines[0])
+        draw_text_fr(c, RX + 18, cy3 + q_step, fq, G_BLACK, qlines[1])
 
     # Bottom Card: SORTIE EN BATEAU (matching senior large print & style)
     BY = RY + COQUES_H + GAP
@@ -876,15 +882,12 @@ def render_card1(fonts, online):
     b_card_h = BOAT_H - 46
     c.fill_round_rect(RX + 10, b_card_y, RW - 20, b_card_h, 6, G_WHITE)
     c.draw_round_rect(RX + 10, b_card_y, RW - 20, b_card_h, 6, G_DARK_GRAY)
-    draw_star_rating(c, RX + 18, b_card_y + 22, 7, 2 if online else 3, 3, G_BLACK)
     if online:
-        draw_text_fr(c, RX + 68, b_card_y + 30, fonts["InterRegular18px"], G_BLACK, "Mar. 15")
-        draw_right_text_fr(c, RX + RW - 18, b_card_y + 30, fonts["InterRegular18px"], G_BLACK, "08h50 - 11h00")
+        b_day, b_win = "Mar. 15", "08h50 - 11h00"
         b_l2 = "Durée 2h10 · 14 km/h · Houle 1.0m"
         b_l3 = "Mer calme, parfait pour flâner !"
     else:
-        draw_text_fr(c, RX + 68, b_card_y + 30, fonts["InterRegular18px"], G_BLACK, "Jeu. 17")
-        draw_right_text_fr(c, RX + RW - 18, b_card_y + 30, fonts["InterRegular18px"], G_BLACK, "08h55 - 12h45")
+        b_day, b_win = "Jeu. 17", "08h55 - 12h45"
         b_l2 = "Durée 3h50 · Hors-ligne"
         b_l3 = "Belle fenêtre de jour, cap au large !"
     max_b2_w = RW - 36
@@ -895,13 +898,21 @@ def render_card1(fonts, online):
     else:
         fb2 = fonts["InterRegular13px"]
     fb3 = fonts["InterRegular16px"] if measure_text_fr(fonts["InterRegular16px"], b_l3) <= (RW - 36) else fonts["InterRegular14px"]
-    draw_text_fr(c, RX + 18, b_card_y + 62, fb2, G_DARK_GRAY, b_l2)
     blines = wrap_two_lines(fb3, RW - 36, b_l3)
+    b_gap = max(32, min(42, (b_card_h - 60) // 2)) if len(blines) <= 1 else max(27, min(36, (b_card_h - 74) // 2))
+    b_content_h = (14 + b_gap * 2 + 2) if len(blines) <= 1 else (14 + b_gap * 2 + q_step + 2)
+    by1 = b_card_y + (b_card_h - b_content_h) // 2 + 14
+    by2 = by1 + b_gap
+    by3 = by2 + b_gap
+    draw_star_rating(c, RX + 18, by1 - 7, 7, 2 if online else 3, 3, G_BLACK)
+    draw_text_fr(c, RX + 68, by1, fonts["InterRegular18px"], G_BLACK, b_day)
+    draw_right_text_fr(c, RX + RW - 18, by1, fonts["InterRegular18px"], G_BLACK, b_win)
+    draw_text_fr(c, RX + 18, by2, fb2, G_DARK_GRAY, b_l2)
     if len(blines) <= 1:
-        draw_text_fr(c, RX + 18, b_card_y + min(98, b_card_h - 12), fb3, G_BLACK, blines[0])
+        draw_text_fr(c, RX + 18, by3, fb3, G_BLACK, blines[0])
     else:
-        draw_text_fr(c, RX + 18, b_card_y + 89, fb3, G_BLACK, blines[0])
-        draw_text_fr(c, RX + 18, b_card_y + min(112, b_card_h - 10), fb3, G_BLACK, blines[1])
+        draw_text_fr(c, RX + 18, by3, fb3, G_BLACK, blines[0])
+        draw_text_fr(c, RX + 18, by3 + q_step, fb3, G_BLACK, blines[1])
     return c.to_image()
 
 

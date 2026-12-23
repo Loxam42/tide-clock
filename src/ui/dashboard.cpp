@@ -724,10 +724,10 @@ void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16
     // Unified senior large-print card (18px primary row, 16px context + wrapped quip)
     const BoatTourSlot& bt = port.bestTour3h;
     if (!bt.valid) {
-        drawCenteredTextFR(c, x + w / 2, cardY + 52, &InterBold16px, G_DARK_GRAY,
+        drawCenteredTextFR(c, x + w / 2, cardY + cardH / 2 - 8, &InterBold16px, G_DARK_GRAY,
                            bt.unsafeWeek ? "Conditions trop agitées"
                                          : "Pas de fenêtre > 2h de jour");
-        drawCenteredTextFR(c, x + w / 2, cardY + 80, &InterRegular14px, G_DARK_GRAY,
+        drawCenteredTextFR(c, x + w / 2, cardY + cardH / 2 + 20, &InterRegular14px, G_DARK_GRAY,
                            "Voir détail complet sur la carte Bateau");
         return;
     }
@@ -740,10 +740,6 @@ void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16
 
     const int durMin = max(120, static_cast<int>(roundf((bt.endHour - bt.startHour) * 60.0f)));
     snprintf(durBuf, sizeof(durBuf), "%dh%02d", durMin / 60, durMin % 60);
-
-    ui::drawStarRating(c, x + 18, cardY + 22, 7, bt.stars > 0 ? bt.stars : 2, 3, G_BLACK);
-    drawTextFR(c, x + 68, cardY + 30, &InterRegular18px, G_BLACK, dayStr);
-    drawRightTextFR(c, x + w - 18, cardY + 30, &InterRegular18px, G_BLACK, winTxt);
 
     char line2[84];
     if (weatherFresh) {
@@ -770,18 +766,32 @@ void drawSortieBateauCard(Gray4Canvas& c, int16_t x, int16_t y, int16_t w, int16
     } else if (measureTextFR(&InterRegular14px, line2) <= maxLine2W) {
         f2 = &InterRegular14px;
     }
-    drawTextFR(c, x + 18, cardY + 62, f2, G_DARK_GRAY, line2);
 
     const char* quip = pickBoatQuip(bt, weatherFresh);
     const Gray2Font* fq = (measureTextFR(&InterRegular16px, quip) <= (w - 36))
                               ? &InterRegular16px : &InterRegular14px;
     char q1[64], q2[64];
     const int nLines = wrapTwoLines(fq, w - 36, quip, q1, sizeof(q1), q2, sizeof(q2));
+
+    constexpr int16_t qStep = 21;
+    const int16_t gap = (nLines <= 1)
+                            ? constrain(static_cast<int16_t>((cardH - 60) / 2), 32, 42)
+                            : constrain(static_cast<int16_t>((cardH - 74) / 2), 27, 36);
+    const int16_t contentH = (nLines <= 1) ? (14 + gap * 2 + 2)
+                                           : (14 + gap * 2 + qStep + 2);
+    const int16_t y1 = cardY + (cardH - contentH) / 2 + 14;
+    const int16_t y2 = y1 + gap;
+    const int16_t y3 = y2 + gap;
+
+    ui::drawStarRating(c, x + 18, y1 - 7, 7, bt.stars > 0 ? bt.stars : 2, 3, G_BLACK);
+    drawTextFR(c, x + 68, y1, &InterRegular18px, G_BLACK, dayStr);
+    drawRightTextFR(c, x + w - 18, y1, &InterRegular18px, G_BLACK, winTxt);
+    drawTextFR(c, x + 18, y2, f2, G_DARK_GRAY, line2);
     if (nLines <= 1) {
-        drawTextFR(c, x + 18, cardY + min<int16_t>(98, cardH - 12), fq, G_BLACK, q1);
+        drawTextFR(c, x + 18, y3, fq, G_BLACK, q1);
     } else {
-        drawTextFR(c, x + 18, cardY + 89, fq, G_BLACK, q1);
-        drawTextFR(c, x + 18, cardY + min<int16_t>(112, cardH - 10), fq, G_BLACK, q2);
+        drawTextFR(c, x + 18, y3, fq, G_BLACK, q1);
+        drawTextFR(c, x + 18, y3 + qStep, fq, G_BLACK, q2);
     }
 }
 
@@ -881,9 +891,9 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
 
     const CoquesPlan& plan = st.tides.coques;
     if (plan.count == 0) {
-        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 - 4, &InterBold16px, G_BLACK,
+        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 - 8, &InterBold16px, G_BLACK,
                            "Aucun créneau optimal");
-        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 + 24, &InterRegular14px, G_DARK_GRAY,
+        drawCenteredTextFR(c, X + W / 2, curY + cardH / 2 + 20, &InterRegular14px, G_DARK_GRAY,
                            "Les coques font la grasse mat'");
     } else {
         const int bestIdx = (plan.bestIndex >= 0 && plan.bestIndex < plan.count) ? plan.bestIndex : 0;
@@ -900,23 +910,32 @@ void drawCoquesAndSailingColumn(Gray4Canvas& c, const DashboardState& st, bool w
         uint32_t usedQuipMask = 0;
         const char* quip = pickCoquesQuip(sl, usedQuipMask, weatherFresh);
 
-        ui::drawStarRating(c, X + 18, curY + 22, 7, sl.stars, 3, G_BLACK);
-        drawTextFR(c, X + 68, curY + 30, &InterRegular18px, G_BLACK, dayTxt);
-        drawRightTextFR(c, X + W - 18, curY + 30, &InterRegular18px, G_BLACK, rightTxt);
-
         const Gray2Font* fBm = (measureTextFR(&InterRegular16px, bmCoeffTxt) <= (W - 36))
                                    ? &InterRegular16px : &InterRegular14px;
-        drawTextFR(c, X + 18, curY + 62, fBm, G_DARK_GRAY, bmCoeffTxt);
-
         const Gray2Font* fQuip = (measureTextFR(&InterRegular16px, quip) <= (W - 36))
                                      ? &InterRegular16px : &InterRegular14px;
         char q1[64], q2[64];
         const int nLines = wrapTwoLines(fQuip, W - 36, quip, q1, sizeof(q1), q2, sizeof(q2));
+
+        constexpr int16_t qStep = 21;
+        const int16_t gap = (nLines <= 1)
+                                ? constrain(static_cast<int16_t>((cardH - 60) / 2), 32, 42)
+                                : constrain(static_cast<int16_t>((cardH - 74) / 2), 27, 36);
+        const int16_t contentH = (nLines <= 1) ? (14 + gap * 2 + 2)
+                                               : (14 + gap * 2 + qStep + 2);
+        const int16_t y1 = curY + (cardH - contentH) / 2 + 14;
+        const int16_t y2 = y1 + gap;
+        const int16_t y3 = y2 + gap;
+
+        ui::drawStarRating(c, X + 18, y1 - 7, 7, sl.stars, 3, G_BLACK);
+        drawTextFR(c, X + 68, y1, &InterRegular18px, G_BLACK, dayTxt);
+        drawRightTextFR(c, X + W - 18, y1, &InterRegular18px, G_BLACK, rightTxt);
+        drawTextFR(c, X + 18, y2, fBm, G_DARK_GRAY, bmCoeffTxt);
         if (nLines <= 1) {
-            drawTextFR(c, X + 18, curY + min<int16_t>(98, cardH - 12), fQuip, G_BLACK, q1);
+            drawTextFR(c, X + 18, y3, fQuip, G_BLACK, q1);
         } else {
-            drawTextFR(c, X + 18, curY + 88, fQuip, G_BLACK, q1);
-            drawTextFR(c, X + 18, curY + min<int16_t>(111, cardH - 10), fQuip, G_BLACK, q2);
+            drawTextFR(c, X + 18, y3, fQuip, G_BLACK, q1);
+            drawTextFR(c, X + 18, y3 + qStep, fQuip, G_BLACK, q2);
         }
     }
 
