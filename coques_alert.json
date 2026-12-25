@@ -1,0 +1,18 @@
+{
+  "level": "toleree",
+  "advice": "Cuisson recommandée",
+  "label": "Plage Benoit : qualité moyenne (ARS 27/10)",
+  "reasons": [
+    "Plage Benoit : qualité moyenne (ARS 27/10)"
+  ],
+  "quality": "Moyen",
+  "ecoli": 360,
+  "site": "IFREMER - Plage Benoit",
+  "date": "27/10/2026",
+  "pdf_url": "https://ars-pdl.fr/statistiques/Coquillages/044003308.pdf",
+  "sources_checked": [
+    "ARS Pays de la Loire (carte + fiche PDF)",
+    "Préfecture 44 (DIRM/REPHYTOX/REMI/Norovirus)"
+  ],
+  "updated_utc": "2026-12-25T13:41:45Z"
+}
